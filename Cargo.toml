@@ -1,0 +1,15 @@
+[package]
+name = "gmk-linux"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+description = "Native Linux userspace driver for Gaming Mod Kits joystick devices"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+evdev = "0.13.2"
+rusb = "0.9.4"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"

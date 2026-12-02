@@ -1,0 +1,26 @@
+version = 1
+
+[device]
+# Optional. 0x5750 = 22352; 0x5751 = 22353.
+# product_id = 22352
+
+[output]
+mode = "gamepad" # "gamepad" or "keyboard"
+name = "GMK Virtual Gamepad"
+
+[stick]
+rotation_deg = 0.0
+deadzone = 0.10
+response = "linear" # "linear" or "cubic"
+snap76 = false
+snap76_intensity = 20
+invert_x = false
+invert_y = false
+
+[keyboard]
+left = "KEY_A"
+up = "KEY_W"
+right = "KEY_D"
+down = "KEY_S"
+button_a = "KEY_SPACE"
+button_l3 = "KEY_LEFTSHIFT"
