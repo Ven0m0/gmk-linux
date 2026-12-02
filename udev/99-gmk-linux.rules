@@ -1,0 +1,12 @@
+# GMK Joystick (0483:5750) and GMK Joystick with L3 (0483:5751).
+# Grant the active seat user access through systemd-logind instead of making
+# the USB device node world-writable.
+SUBSYSTEM=="usb", ATTR{idVendor}=="0483", ATTR{idProduct}=="5750", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="0483", ATTR{idProduct}=="5751", TAG+="uaccess"
+
+# The driver will create virtual gamepad/keyboard devices through uinput.
+# Prefer uaccess. The group/mode fallback keeps the node usable on systems
+# where logind does not apply uaccess to uinput; add the user to the input
+# group only if that fallback is needed. Do not use MODE="0666"; that would
+# let every local user inject input events.
+KERNEL=="uinput", SUBSYSTEM=="misc", GROUP="input", MODE="0660", TAG+="uaccess"

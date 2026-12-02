@@ -1,0 +1,44 @@
+# GMK Linux driver configuration (schema version 1).
+#
+# Install this file at ~/.config/gmk-linux/config.toml, or pass an explicit
+# path with `gmk-linux run --config PATH`. Every value below is the default;
+# delete a section to keep its defaults. Unknown fields are rejected.
+
+version = 1
+
+[device]
+# Optional product ID. Omit it when exactly one supported device is attached.
+# Supported values: 0x5750 (GMK Joystick) and 0x5751 (GMK Joystick with L3).
+# product_id = 0x5750
+
+[output]
+# "gamepad" creates a virtual gamepad; "keyboard" creates a virtual keyboard.
+mode = "gamepad"
+# Optional uinput device name. Defaults depend on the mode.
+# name = "GMK Virtual Gamepad"
+
+[stick]
+# Clockwise rotation in degrees. Positive values rotate the stick direction
+# clockwise on screen because Linux Y grows downward. Range: -360..=360.
+rotation_deg = 0.0
+# Radial deadzone in normalized units. At or below it the output is neutral;
+# above it the magnitude is preserved. Range: 0.0..=1.0.
+deadzone = 0.10
+# "linear" or "cubic". The legacy cubic curve is 1.8 * x^3, clamped.
+response = "linear"
+# Snap-76 is reserved. Its angular semantics are not specified, so enabling it
+# is rejected instead of guessing. Leave it false.
+snap76 = false
+snap76_intensity = 20
+invert_x = false
+invert_y = false
+
+[keyboard]
+# Linux KEY_* names from input-event-codes.h. Defaults form WASD plus Space
+# for A and Left Shift for L3. All six keys must be distinct.
+left = "KEY_A"
+up = "KEY_W"
+right = "KEY_D"
+down = "KEY_S"
+button_a = "KEY_SPACE"
+button_l3 = "KEY_LEFTSHIFT"

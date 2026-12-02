@@ -1,10 +1,51 @@
 # gmk-linux
 
-Native Linux userspace driver for Gaming Mod Kits joystick devices. The full implementation requirements, observed USB protocol, architecture, and acceptance criteria are in [`PLAN.md`](PLAN.md).
+Native Linux userspace driver for Gaming Mod Kits joystick devices. The full
+requirements, architecture, and acceptance criteria are in [`PLAN.md`](PLAN.md).
+The verified wire format is in [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
+
+## Status
+
+The host-independent layers and the Linux driver implementation are present:
+
+- Exact VID/PID discovery for `0483:5750` and `0483:5751`
+- USB descriptor inspection (device, configuration, interface, endpoint, HID)
+- Interface 0 claim with kernel-driver detach/reattach only when required
+- Strict 13-byte report decoding with report ID validation
+- Versioned TOML configuration with defaults and validation
+- Stick normalization, inversion, rotation, radial deadzone, and linear/cubic response
+- Keyboard direction state with WASD defaults, transition-only events, and release-all
+- uinput gamepad and keyboard output with changed-event-only batches
+- `run` loop with finite read timeouts, reconnect, and neutralization on every exit
+- `list`, `probe`, and raw report dumping
+- Unit tests, synthetic report-to-event integration tests, and hardware-gated tests
+
+The Linux runtime path has not been executed yet. This development host is
+Windows, WSL cannot start because virtualization is unavailable, and a
+cross-target build cannot link the Linux libusb. Run the acceptance checks in
+`PLAN.md` on Linux before treating hardware support as verified.
+
+### Hardware verification
+
+| Check | Result |
+|---|---|
+| `0483:5750` report layout | Verified on a physical unit |
+| `0483:5750` A button | Verified (HID usage 13) |
+| `0483:5750` L3 button | Not present on the tested unit |
+| `0483:5751` | Not tested |
+| `list`, `probe`, interrupt read, decoder | Passed against the attached unit via libusb |
+| Linux kernel runtime, udev, uinput | Not yet verified on Linux |
+
+The hardware tests in this repository were run on a Windows development host
+using libusb. The supported runtime target remains Linux. Do not claim Linux
+hardware support is proven until the acceptance checks in `PLAN.md` pass on a
+Linux system.
 
 ## Target
 
-CachyOS / Arch Linux, Rust stable. Initial hardware support targets GMK Joystick (`0483:5750`) and GMK Joystick with L3 (`0483:5751`).
+CachyOS / Arch Linux, Rust stable (1.100.1 or newer). Initial hardware support
+targets the GMK Joystick (`0483:5750`) and the GMK Joystick with L3
+(`0483:5751`).
 
 ## System dependencies
 
@@ -13,15 +54,130 @@ sudo pacman -S --needed base-devel rustup libusb
 rustup default stable
 ```
 
-The application is intended to run as the logged-in user, not through `sudo`. udev and `/dev/uinput` setup will be documented as part of implementation.
+Linux builds link the system libusb. Non-Linux development builds use a
+vendored libusb so the USB probe and descriptor code can be type-checked and
+exercised against an attached device. That development path is not a supported
+runtime.
 
-## Development
+The application is intended to run as the logged-in user, not through `sudo`.
+
+## Build and test
 
 ```bash
-cargo check
-cargo test
 cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
+cargo test
+cargo test --test hardware -- --ignored --nocapture
 ```
 
-Hardware support is not yet implemented or verified. Follow `PLAN.md` in stages; do not assume the reference USB report layout without inspecting the connected hardware.
+The hardware tests require a supported controller to be attached and
+accessible. They are ignored by default.
+
+## Usage
+
+```bash
+cargo run -- list
+cargo run -- probe --device 0483:5750
+cargo run -- probe --device 0483:5750 --dump
+```
+
+`probe` prints the device and configuration descriptors, the selected
+interface and endpoint, the HID descriptor and report descriptor, the verified
+report layout, and any descriptor diagnostics. `--dump` prints raw report bytes
+continuously; stop it with Ctrl-C.
+
+`list` prints the product and manufacturer strings, bus/address, speed, USB and
+device versions, L3 capability, and the serial number only when the device
+provides one.
+
+`run` loads and validates the configuration, selects the device, creates the
+configured virtual device, and maps reports until Ctrl-C:
+
+```bash
+cargo run -- run
+cargo run -- run --config config.example.toml
+```
+
+The driver claims interface 0 only after the endpoint probe, reads with a finite
+timeout, releases every virtual control on disconnect, error, and shutdown, and
+waits for the same product ID to return after an unplug. L3 is advertised and
+mapped only on `0483:5751`. The `run` command requires Linux and a writable
+`/dev/uinput`; other hosts validate the configuration and exit with an error.
+
+## Configuration
+
+The driver reads `~/.config/gmk-linux/config.toml` (respecting
+`XDG_CONFIG_HOME`), or an explicit path with `--config`. Without a file it uses
+the documented defaults. [`config.example.toml`](config.example.toml) is a
+complete, validated sample. The schema is versioned: this build accepts version
+1 and rejects unknown fields.
+
+- `[device] product_id`: optional `0x5750` or `0x5751`. Omit it when exactly one
+  supported device is attached; a configured ID must be attached at run time.
+- `[output] mode`: `gamepad` or `keyboard`; `name` is optional and limited to 78
+  bytes (the `evdev` builder requires room for a terminator).
+- `[stick]`: `rotation_deg` in `-360..=360` (clockwise on screen),
+  `deadzone` in `0.0..=1.0` (radial), `response` (`linear` or `cubic`),
+  `invert_x`, and `invert_y`.
+- `[keyboard]`: Linux `KEY_*` names. Defaults are `KEY_A`, `KEY_W`, `KEY_D`,
+  `KEY_S`, `KEY_SPACE` for A, and `KEY_LEFTSHIFT` for L3. All six must be
+  distinct.
+
+Validation rejects unknown fields, unknown key names, non-finite numbers,
+out-of-range deadzones and rotations, unsupported product IDs, duplicate keys,
+and over-long output names. `snap76` is reserved: enabling it is rejected
+because its angular semantics are not specified in `PLAN.md`, so the driver
+does not guess.
+
+Stick mapping normalizes each axis to `[-1.0, 1.0]` with asymmetric
+denominators so both endpoints are exact, then applies optional inversion,
+rotation, a radial deadzone (neutral at or below, magnitude preserved above),
+and a linear or `1.8 * x^3` clamped cubic response. Keyboard output presses only
+on release-to-press, releases only on press-to-release, never repeats a held
+key, holds both keys for diagonals, and releases every held key on recenter,
+disconnect, error, and shutdown.
+
+## udev and uinput
+
+Install the rule so the logged-in user can open the USB device without `sudo`:
+
+```bash
+sudo install -Dm644 udev/99-gmk-linux.rules /etc/udev/rules.d/99-gmk-linux.rules
+sudo udevadm control --reload-rules
+sudo udevadm trigger
+```
+
+Reconnect the controller after installing the rule. The rule uses
+`systemd-logind` `uaccess`, so it grants access to the active seat user rather
+than making the device world-writable.
+
+Gamepad and keyboard output use `/dev/uinput`. Load the module and confirm the
+node exists:
+
+```bash
+sudo modprobe uinput
+ls -l /dev/uinput
+```
+
+The included rule tags `/dev/uinput` for `uaccess` and also sets group `input`
+with mode `0660`. On systems where logind does not apply `uaccess` to `uinput`,
+add your user to the `input` group instead of loosening permissions further.
+Membership in `input` also allows reading other input devices, so prefer
+`uaccess` where it works. Do not run the driver as root.
+
+## Verified report format
+
+Every input report is 13 bytes: report ID `0x01`, two button bytes, X/Y as
+little-endian `i16`, then Z/Rx as `i16` and Ry/Rz as `u8`. X is negative to the
+left and positive to the right; Y is negative up and positive down. The A
+button is HID usage 13. L3 is usage 7 and is only expected on `0483:5751`.
+
+The HID report descriptor exposed by the tested firmware does not match the
+actual reports. See [`docs/PROTOCOL.md`](docs/PROTOCOL.md) for the evidence and
+the descriptor conflict.
+
+## Roadmap
+
+1. Linux hardware acceptance of uinput output and the run loop: `evtest`,
+   Steam/SDL, keyboard mode, replug, non-root access, idle CPU
+2. Snap-76, once its angular semantics are specified and tested

@@ -2,14 +2,23 @@
 name = "gmk-linux"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.100.1"
 license = "MIT"
-description = "Native Linux userspace driver for Gaming Mod Kits joystick devices"
+description = "Userspace Linux driver for GMK game controllers"
 
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+ctrlc = "3"
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
 evdev = "0.13.2"
 rusb = "0.9.4"
-serde = { version = "1", features = ["derive"] }
-toml = "0.8"
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+# The non-Linux build exists so the protocol/CLI layers and the USB probe can
+# be type-checked and exercised against the attached device on a development
+# host. The supported runtime target is Linux.
+rusb = { version = "0.9.4", features = ["vendored"] }

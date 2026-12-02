@@ -14,3 +14,18 @@ Read `PLAN.md` completely before changing code. It is the authoritative product 
 - After each coherent change, run `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test`.
 - Do not claim hardware support is verified unless it has been tested with a physical GMK device. Record hardware test status in `README.md`.
 - Keep dependencies minimal and use the current documented APIs for the versions resolved in `Cargo.lock`.
+
+
+<!-- headroom:memory-instructions -->
+## Memory
+
+Use the `headroom_memory` MCP server for persistent cross-session knowledge.
+
+**Before** answering questions about prior decisions, conventions, project context,
+architecture, user preferences, org info, codenames, debugging history, or anything
+from past sessions — call `memory_search` first.
+
+**After** making durable decisions, discovering conventions, or learning important
+facts — call `memory_save` to persist them for future sessions.
+
+Memory is your first source of truth for anything not visible in the current conversation.

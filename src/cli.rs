@@ -1,37 +1,455 @@
-use std::path::PathBuf;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::Once;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use anyhow::{bail, Result};
+#[cfg(target_os = "linux")]
+use anyhow::Context;
+use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 
+use crate::config::{Config, OutputMode};
+use crate::protocol;
+use crate::usb::{self, DeviceSelector};
+
+#[cfg(target_os = "linux")]
+use crate::mapping::stick::StickMapper;
+#[cfg(target_os = "linux")]
+use crate::output::uinput::VirtualOutput;
+#[cfg(target_os = "linux")]
+use std::thread;
+#[cfg(target_os = "linux")]
+use std::time::Duration;
+
+static STOP: AtomicBool = AtomicBool::new(false);
+static INSTALL_STOP_HANDLER: Once = Once::new();
+static STOP_HANDLER_FAILED: AtomicBool = AtomicBool::new(false);
+
+/// Installs the Ctrl-C handler at most once per process.
+fn install_stop_handler() -> Result<()> {
+    INSTALL_STOP_HANDLER.call_once(|| {
+        if ctrlc::set_handler(|| {
+            STOP.store(true, Ordering::Relaxed);
+        })
+        .is_err()
+        {
+            STOP_HANDLER_FAILED.store(true, Ordering::Relaxed);
+        }
+    });
+
+    if STOP_HANDLER_FAILED.load(Ordering::Relaxed) {
+        bail!("failed to install the Ctrl-C handler");
+    }
+    Ok(())
+}
+
 #[derive(Debug, Parser)]
-#[command(name = "gmk-linux", version, about = "Native Linux userspace driver for GMK joystick devices")]
-struct Args {
+#[command(
+    name = "gmk-linux",
+    version,
+    about = "Userspace Linux driver for GMK game controllers"
+)]
+struct Cli {
     #[command(subcommand)]
     command: Command,
 }
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// List connected supported GMK devices.
+    /// List supported GMK devices.
     List,
-    /// Inspect a supported device and optionally stream raw reports.
+    /// Inspect descriptors and probe raw input reports.
     Probe {
-        #[arg(long)]
+        /// Select a device as VID:PID (for example 0483:5750).
+        #[arg(long, value_name = "VID:PID")]
         device: Option<String>,
+        /// Continuously print raw report bytes. Stop with Ctrl-C.
         #[arg(long)]
         dump: bool,
     },
-    /// Run the configured virtual input device.
+    /// Run the driver. Not implemented in this milestone.
     Run {
-        #[arg(long)]
+        /// Path to the configuration file.
+        #[arg(long, value_name = "PATH")]
         config: Option<PathBuf>,
     },
 }
 
 pub fn run() -> Result<()> {
-    match Args::parse().command {
-        Command::List => bail!("not implemented yet; follow PLAN.md"),
-        Command::Probe { .. } => bail!("not implemented yet; follow PLAN.md"),
-        Command::Run { .. } => bail!("not implemented yet; follow PLAN.md"),
+    let cli = Cli::parse();
+    match cli.command {
+        Command::List => list(),
+        Command::Probe { device, dump } => probe(device.as_deref(), dump),
+        Command::Run { config } => run_driver(config.as_deref()),
+    }
+}
+
+fn list() -> Result<()> {
+    let devices = usb::list_devices()?;
+    if devices.is_empty() {
+        println!("No supported GMK devices found (expected 0483:5750 or 0483:5751).");
+        return Ok(());
+    }
+
+    for (index, device) in devices.iter().enumerate() {
+        if index > 0 {
+            println!();
+        }
+        println!("{}  {}", device.id, device.model);
+        println!("  product:      {}", optional(&device.product));
+        println!("  manufacturer: {}", optional(&device.manufacturer));
+        println!("  location:     {}", device.location());
+        println!("  speed:        {}", device.speed);
+        println!("  USB version:  {}", device.usb_version);
+        println!("  device:       {}", device.device_version);
+        println!(
+            "  L3:           {}",
+            if device.has_l3 { "present" } else { "not present" }
+        );
+        if let Some(serial) = &device.serial {
+            println!("  serial:       {serial}");
+        }
+        if let Some(error) = &device.open_error {
+            println!("  access:       {error}");
+        }
+    }
+    Ok(())
+}
+
+fn probe(device: Option<&str>, dump: bool) -> Result<()> {
+    let selector = device.map(DeviceSelector::parse).transpose()?;
+    let usb::Probe { report, mut device } = usb::probe_device(selector)?;
+
+    println!("Device: {}  {}", report.info.id, report.info.model);
+    println!("  product:      {}", optional(&report.info.product));
+    println!("  manufacturer: {}", optional(&report.info.manufacturer));
+    println!("  location:     {}", report.info.location());
+    println!("  speed:        {}", report.info.speed);
+    println!("  USB version:  {}", report.info.usb_version);
+    println!("  device:       {}", report.info.device_version);
+    println!(
+        "  L3:           {}",
+        if report.info.has_l3 { "present" } else { "not present" }
+    );
+    if let Some(serial) = &report.info.serial {
+        println!("  serial:       {serial}");
+    }
+
+    println!();
+    println!("USB device descriptor:");
+    println!(
+        "  class:        {:#04x}/{:#04x}/{:#04x}",
+        report.device_descriptor.class_code,
+        report.device_descriptor.sub_class_code,
+        report.device_descriptor.protocol_code
+    );
+    println!("  max packet:   {}", report.device_descriptor.max_packet_size);
+    println!("  configs:      {}", report.device_descriptor.num_configurations);
+
+    println!();
+    println!("Active configuration:");
+    println!("  number:       {}", report.config.number);
+    println!("  total length: {} bytes", report.config.total_length);
+    println!("  interfaces:   {}", report.config.num_interfaces);
+    println!(
+        "  power:        {} mA{}",
+        report.config.max_power_ma,
+        if report.config.self_powered {
+            " (self-powered)"
+        } else {
+            ""
+        }
+    );
+    println!(
+        "  remote wake:  {}",
+        if report.config.remote_wakeup { "yes" } else { "no" }
+    );
+
+    println!();
+    println!("Selected interface:");
+    println!("  number:       {}", report.interface.number);
+    println!("  setting:      {}", report.interface.setting);
+    println!(
+        "  class:        {:#04x}/{:#04x}/{:#04x}",
+        report.interface.class_code, report.interface.sub_class_code, report.interface.protocol_code
+    );
+    println!("  endpoints:    {}", report.interface.endpoints.len());
+
+    println!();
+    println!("Selected endpoint:");
+    println!("  address:      {:#04x}", report.endpoint.address);
+    println!("  direction:    {}", report.endpoint.direction.label());
+    println!("  transfer:     {}", report.endpoint.transfer_type.label());
+    println!("  max packet:   {}", report.endpoint.max_packet_size);
+    println!("  interval:     {}", report.endpoint.interval);
+
+    println!();
+    if let Some(hid) = &report.interface.hid {
+        println!("HID descriptor:");
+        println!("  bcdHID:       {}", hid.bcd_hid);
+        println!("  country:      {}", hid.country_code);
+        println!(
+            "  report desc:  type {:#04x}, declared {} bytes",
+            hid.descriptor_type, hid.descriptor_length
+        );
+        println!("  raw:          {}", hex(&hid.raw));
+    } else {
+        println!("HID descriptor: not present in interface class-specific bytes");
+    }
+    if let Some(bytes) = &report.hid_report_descriptor {
+        println!("HID report descriptor ({} bytes): {}", bytes.len(), hex(bytes));
+    }
+    if let Some(bytes) = &report.raw_config_descriptor {
+        println!("Raw configuration descriptor ({} bytes): {}", bytes.len(), hex(bytes));
+    }
+
+    println!();
+    println!(
+        "Kernel driver before claim: {}",
+        match report.kernel_driver_active {
+            Some(true) => "active",
+            Some(false) => "not active",
+            None => "unknown",
+        }
+    );
+    if report.detached_kernel_driver {
+        println!("  detached interface 0 to claim it; reattached on release");
+    }
+
+    for diagnostic in &report.diagnostics {
+        println!("Note: {diagnostic}");
+    }
+
+    println!();
+    println!("Verified report format:");
+    println!(
+        "  length:       {} bytes (report ID {:#04x} + {} payload bytes)",
+        protocol::REPORT_LEN,
+        protocol::REPORT_ID,
+        protocol::PAYLOAD_LEN
+    );
+    println!(
+        "  buttons:      16; A = usage {}, L3 = usage {} ({})",
+        protocol::BUTTON_A,
+        protocol::BUTTON_L3,
+        if report.info.has_l3 {
+            "present on this model"
+        } else {
+            "not present on this model"
+        }
+    );
+    println!("  axes:         X/Y int16 LE at bytes 3..6; Z/Rx int16 LE; Ry/Rz u8");
+    println!("  orientation:  left = -X, right = +X, up = -Y, down = +Y");
+
+    if dump {
+        dump_reports(&mut device)?;
+    } else {
+        println!();
+        println!("Use --dump to print raw input reports; stop with Ctrl-C.");
+    }
+
+    Ok(())
+}
+
+fn dump_reports(device: &mut usb::OpenDevice) -> Result<()> {
+    STOP.store(false, Ordering::Relaxed);
+    install_stop_handler()?;
+
+    let mut buffer = [0u8; usb::MAX_REPORT_BUFFER];
+    let mut line = String::with_capacity(usb::MAX_REPORT_BUFFER * 3);
+
+    while !STOP.load(Ordering::Relaxed) {
+        match device.read_into(&mut buffer, usb::DEFAULT_READ_TIMEOUT) {
+            usb::ReadOutcome::Report(length) => {
+                hex_into(&mut line, &buffer[..length]);
+                println!("{line}");
+            }
+            usb::ReadOutcome::Timeout | usb::ReadOutcome::Interrupted => {}
+            usb::ReadOutcome::Disconnected => {
+                println!("Device disconnected.");
+                return Ok(());
+            }
+            usb::ReadOutcome::Error(message) => bail!("USB read failed: {message}"),
+        }
+    }
+
+    println!("Stopped.");
+    Ok(())
+}
+
+fn run_driver(config: Option<&Path>) -> Result<()> {
+    let config = Config::load_or_default(config)?;
+
+    #[cfg(target_os = "linux")]
+    {
+        linux_run_driver(config)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        bail!(
+            "the run mode requires Linux with uinput; configuration is valid (mode {}, name '{}'), \
+             but virtual input devices cannot be created on this host",
+            mode_label(config.output.mode),
+            config.output_name()
+        );
+    }
+}
+
+fn mode_label(mode: OutputMode) -> &'static str {
+    match mode {
+        OutputMode::Gamepad => "gamepad",
+        OutputMode::Keyboard => "keyboard",
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn linux_run_driver(config: Config) -> Result<()> {
+    install_stop_handler()?;
+
+    let mapper = StickMapper::new(config.stick.settings());
+    let mode = config.output.mode;
+    let name = config.output_name().to_owned();
+    let keyboard = config.keyboard.keys();
+    let mut probe = connect(&config)?;
+
+    loop {
+        let has_l3 = probe.report.info.has_l3;
+        let product_id = probe.report.info.id.product_id;
+        let mut output = create_output(mode, &name, has_l3, keyboard)?;
+
+        println!(
+            "Running as {} '{}' for {} (L3 {}). Press Ctrl-C to stop.",
+            mode_label(mode),
+            name,
+            probe.report.info.id,
+            if has_l3 { "present" } else { "not present" }
+        );
+
+        let result = drive(&probe.device, &mapper, &mut output);
+        let neutralized = output.neutralize();
+        drop(output);
+        drop(probe);
+
+        let outcome = result?;
+        neutralized?;
+
+        match outcome {
+            DriveOutcome::Stopped => {
+                println!("Stopped.");
+                return Ok(());
+            }
+            DriveOutcome::Disconnected => {
+                println!("Device disconnected; waiting for it to return. Press Ctrl-C to stop.");
+                match wait_for_reconnect(product_id) {
+                    Some(reconnected) => {
+                        println!("Reconnected.");
+                        probe = reconnected;
+                    }
+                    None => {
+                        println!("Stopped.");
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn connect(config: &Config) -> Result<usb::Probe> {
+    let attached: Vec<u16> = usb::list_devices()?.iter().map(|device| device.id.product_id).collect();
+    let product_id = config.resolve_product_id(&attached)?;
+    usb::probe_device(Some(DeviceSelector::new(usb::VENDOR_ID, product_id)))
+}
+
+#[cfg(target_os = "linux")]
+fn create_output(
+    mode: OutputMode,
+    name: &str,
+    has_l3: bool,
+    keyboard: crate::mapping::keyboard::KeyboardKeys,
+) -> Result<VirtualOutput> {
+    let output = match mode {
+        OutputMode::Gamepad => VirtualOutput::gamepad(name, has_l3),
+        OutputMode::Keyboard => VirtualOutput::keyboard(name, has_l3, keyboard),
+    };
+
+    output.context("failed to create the virtual input device")
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DriveOutcome {
+    Stopped,
+    Disconnected,
+}
+
+#[cfg(target_os = "linux")]
+fn drive(device: &usb::OpenDevice, mapper: &StickMapper, output: &mut VirtualOutput) -> Result<DriveOutcome> {
+    let mut buffer = [0u8; usb::MAX_REPORT_BUFFER];
+
+    while !STOP.load(Ordering::Relaxed) {
+        match device.read_report(&mut buffer, usb::DEFAULT_READ_TIMEOUT) {
+            usb::ReadReport::Report(report) => {
+                let mapped = mapper.map(report.x, report.y);
+                output
+                    .update(mapped, report.buttons.a(), report.buttons.l3())
+                    .context("failed to emit virtual input events")?;
+            }
+            usb::ReadReport::Timeout | usb::ReadReport::Interrupted => {}
+            usb::ReadReport::Disconnected => return Ok(DriveOutcome::Disconnected),
+            usb::ReadReport::Malformed(error) => {
+                bail!("received a malformed input report: {error}");
+            }
+            usb::ReadReport::Error(message) => bail!("USB read failed: {message}"),
+        }
+    }
+
+    Ok(DriveOutcome::Stopped)
+}
+
+/// Waits for the remembered product ID to reappear. Returns `None` when Ctrl-C
+/// interrupted the wait.
+#[cfg(target_os = "linux")]
+fn wait_for_reconnect(product_id: u16) -> Option<usb::Probe> {
+    const RETRY_DELAY: Duration = Duration::from_millis(500);
+    const STOP_CHECK: Duration = Duration::from_millis(50);
+
+    while !STOP.load(Ordering::Relaxed) {
+        let mut waited = Duration::ZERO;
+        while waited < RETRY_DELAY && !STOP.load(Ordering::Relaxed) {
+            thread::sleep(STOP_CHECK);
+            waited += STOP_CHECK;
+        }
+        if STOP.load(Ordering::Relaxed) {
+            return None;
+        }
+
+        if let Ok(probe) = usb::probe_device(Some(DeviceSelector::new(usb::VENDOR_ID, product_id))) {
+            return Some(probe);
+        }
+    }
+
+    None
+}
+
+fn optional(value: &Option<String>) -> &str {
+    value.as_deref().unwrap_or("(unavailable)")
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let mut output = String::with_capacity(bytes.len().saturating_mul(3));
+    hex_into(&mut output, bytes);
+    output
+}
+
+fn hex_into(output: &mut String, bytes: &[u8]) {
+    output.clear();
+    for (index, byte) in bytes.iter().enumerate() {
+        if index > 0 {
+            output.push(' ');
+        }
+        let _ = write!(output, "{byte:02x}");
     }
 }
