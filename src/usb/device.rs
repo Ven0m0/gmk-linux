@@ -526,7 +526,7 @@ fn read_strings(
 fn open_error_message(error: rusb::Error) -> String {
     match error {
         rusb::Error::Access => {
-            "permission denied; install udev/99-gmk-linux.rules and reconnect the device".to_string()
+            "permission denied; install udev/70-gmk-linux.rules and reconnect the device".to_string()
         }
         rusb::Error::Busy => "device is busy; another process may have claimed the interface".to_string(),
         rusb::Error::NoDevice => "device disappeared".to_string(),

@@ -4,7 +4,7 @@
 //! `cargo test --test hardware -- --ignored --nocapture`
 //!
 //! These tests require a supported device and, on Linux, the udev rule from
-//! `udev/99-gmk-linux.rules`.
+//! `udev/70-gmk-linux.rules`.
 
 use std::time::Duration;
 

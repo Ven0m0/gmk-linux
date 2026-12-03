@@ -291,7 +291,8 @@ Deliver:
 - `README.md`: supported hardware, install/build/run steps for CachyOS/Arch, output modes, troubleshooting, and known limitations.
 - `docs/PROTOCOL.md`: confirmed USB descriptors, raw packet layout, report-ID behavior, button/axis conventions, and which details remain unverified.
 - `config.example.toml`: complete documented sample.
-- `udev/99-gmk-linux.rules`: narrowly scoped device permissions.
+- `udev/70-gmk-linux.rules`: narrowly scoped device permissions. Keep the
+  number below 73 so `73-seat-late.rules` can apply the `uaccess` ACL.
 - Optional `systemd/gmk-linux.service`: a user service example; do not install a system-wide root daemon.
 - Arch packaging instructions or a simple `PKGBUILD` if practical. Keep packaging separate from the core implementation.
 

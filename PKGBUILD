@@ -68,7 +68,7 @@ check() {
 package() {
   cd "$(_resolve_archive_dir)" || return 1
   install -Dm755 "$srcdir/target/release/gmk-linux" "$pkgdir/usr/bin/gmk-linux"
-  install -Dm644 udev/99-gmk-linux.rules "$pkgdir/usr/lib/udev/rules.d/99-gmk-linux.rules"
+  install -Dm644 udev/70-gmk-linux.rules "$pkgdir/usr/lib/udev/rules.d/70-gmk-linux.rules"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
   install -Dm644 config.example.toml "$pkgdir/usr/share/doc/$pkgname/config.example.toml"
   install -Dm644 docs/PROTOCOL.md "$pkgdir/usr/share/doc/$pkgname/PROTOCOL.md"

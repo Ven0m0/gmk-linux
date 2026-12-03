@@ -1,6 +1,9 @@
 # GMK Joystick (0483:5750) and GMK Joystick with L3 (0483:5751).
 # Grant the active seat user access through systemd-logind instead of making
 # the USB device node world-writable.
+#
+# Keep this file numbered below 73: 73-seat-late.rules invokes the `uaccess`
+# builtin, and a tag added by a later rule file is too late to receive an ACL.
 SUBSYSTEM=="usb", ATTR{idVendor}=="0483", ATTR{idProduct}=="5750", TAG+="uaccess"
 SUBSYSTEM=="usb", ATTR{idVendor}=="0483", ATTR{idProduct}=="5751", TAG+="uaccess"
 

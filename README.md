@@ -76,6 +76,24 @@ cargo test --test hardware -- --ignored --nocapture
 The hardware tests require a supported controller to be attached and
 accessible. They are ignored by default.
 
+## Arch package
+
+`PKGBUILD` builds from a source tarball. Run `makepkg` in a separate directory:
+inside the checkout, `makepkg` uses `src/` as its build directory, and `-C`
+would delete the repository's own `src/` tree.
+
+```bash
+pkgver=$(sed -n 's/^pkgver=\([^ ]*\).*/\1/p' PKGBUILD | head -n1)
+builddir=$(mktemp -d)
+tar --exclude-vcs --exclude=target --exclude=pkg \
+  --exclude='*.pkg.tar.zst' --exclude='gmk-linux-*.tar.gz' \
+  --transform "s,^\.,gmk-linux-$pkgver," \
+  -czf "$builddir/gmk-linux-$pkgver.tar.gz" .
+cp PKGBUILD "$builddir/"
+(cd "$builddir" && makepkg -sCf --noconfirm)
+sudo pacman -U "$builddir"/gmk-linux-*.pkg.tar.zst
+```
+
 ## Usage
 
 ```bash
@@ -145,14 +163,16 @@ disconnect, error, and shutdown.
 Install the rule so the logged-in user can open the USB device without `sudo`:
 
 ```bash
-sudo install -Dm644 udev/99-gmk-linux.rules /etc/udev/rules.d/99-gmk-linux.rules
+sudo install -Dm644 udev/70-gmk-linux.rules /etc/udev/rules.d/70-gmk-linux.rules
 sudo udevadm control --reload-rules
 sudo udevadm trigger
 ```
 
 Reconnect the controller after installing the rule. The rule uses
 `systemd-logind` `uaccess`, so it grants access to the active seat user rather
-than making the device world-writable.
+than making the device world-writable. Keep the file numbered below `73`:
+`73-seat-late.rules` is what applies the `uaccess` ACL, and a tag added by a
+later rule file is too late.
 
 Gamepad and keyboard output use `/dev/uinput`. Load the module and confirm the
 node exists:

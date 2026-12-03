@@ -142,7 +142,7 @@ fn claim_interface(handle: &DeviceHandle<RusbContext>, interface: u8) -> Result<
             Ok(true)
         }
         Err(rusb::Error::Access) => bail!(
-            "permission denied claiming interface {interface}; install udev/99-gmk-linux.rules and reconnect the device"
+            "permission denied claiming interface {interface}; install udev/70-gmk-linux.rules and reconnect the device"
         ),
         Err(error) => Err(anyhow!("failed to claim interface {interface}: {error}")),
     }
