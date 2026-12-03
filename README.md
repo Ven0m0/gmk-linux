@@ -20,10 +20,11 @@ The host-independent layers and the Linux driver implementation are present:
 - `list`, `probe`, and raw report dumping
 - Unit tests, synthetic report-to-event integration tests, and hardware-gated tests
 
-The Linux runtime path has not been executed yet. This development host is
-Windows, WSL cannot start because virtualization is unavailable, and a
-cross-target build cannot link the Linux libusb. Run the acceptance checks in
-`PLAN.md` on Linux before treating hardware support as verified.
+The Linux runtime path has been exercised in WSL2 (Arch Linux) with the
+physical controller passed through via usbipd. That validates the kernel,
+udev, libusb, and uinput paths, but it is not a native Linux host. Run the
+acceptance checks in `PLAN.md` on native Linux before treating hardware
+support as fully verified.
 
 ### Hardware verification
 
@@ -34,11 +35,13 @@ cross-target build cannot link the Linux libusb. Run the acceptance checks in
 | `0483:5750` L3 button | Not present on the tested unit |
 | `0483:5751` | Not tested |
 | `list`, `probe`, interrupt read, decoder | Passed against the attached unit via libusb |
-| Linux kernel runtime, udev, uinput | Not yet verified on Linux |
+| Linux runtime in WSL2 (Arch, usbip passthrough) | Passed: about 942 reports/s, uinput gamepad and keyboard, clean Ctrl-C shutdown |
+| Native Linux kernel runtime, udev, uinput | Not yet verified |
 
 The hardware tests in this repository were run on a Windows development host
-using libusb. The supported runtime target remains Linux. Do not claim Linux
-hardware support is proven until the acceptance checks in `PLAN.md` pass on a
+using libusb, and the Linux runtime was exercised in WSL2 with usbip. The
+supported runtime target remains native Linux. Do not claim Linux hardware
+support is proven until the acceptance checks in `PLAN.md` pass on a native
 Linux system.
 
 ## Target
