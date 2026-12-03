@@ -18,19 +18,26 @@ pub struct OpenDevice {
     handle: DeviceHandle<RusbContext>,
     interface: u8,
     endpoint: u8,
+    max_packet_size: u16,
     claimed: bool,
     detached_kernel_driver: bool,
     kernel_driver_active: Option<bool>,
 }
 
 impl OpenDevice {
-    pub(crate) fn open(handle: DeviceHandle<RusbContext>, interface: u8, endpoint: u8) -> Result<Self> {
+    pub(crate) fn open(
+        handle: DeviceHandle<RusbContext>,
+        interface: u8,
+        endpoint: u8,
+        max_packet_size: u16,
+    ) -> Result<Self> {
         let kernel_driver_active = handle.kernel_driver_active(interface).ok();
         let detached_kernel_driver = claim_interface(&handle, interface)?;
         Ok(Self {
             handle,
             interface,
             endpoint,
+            max_packet_size,
             claimed: true,
             detached_kernel_driver,
             kernel_driver_active,
@@ -56,7 +63,11 @@ impl OpenDevice {
     /// Performs one blocking interrupt read. The returned length is the number
     /// of bytes actually received, which may be less than the buffer length.
     pub fn read_into(&self, buffer: &mut [u8], timeout: Duration) -> ReadOutcome {
-        match self.handle.read_interrupt(self.endpoint, buffer, timeout) {
+        let length = transfer_length(buffer.len(), self.max_packet_size);
+        match self
+            .handle
+            .read_interrupt(self.endpoint, &mut buffer[..length], timeout)
+        {
             Ok(length) => ReadOutcome::Report(length),
             Err(rusb::Error::Timeout) => ReadOutcome::Timeout,
             Err(rusb::Error::Interrupted) => ReadOutcome::Interrupted,
@@ -137,6 +148,12 @@ fn claim_interface(handle: &DeviceHandle<RusbContext>, interface: u8) -> Result<
     }
 }
 
+/// An interrupt transfer may not request more than the endpoint's maximum
+/// packet size. Some hosts reject an oversized transfer with an I/O error.
+fn transfer_length(buffer_len: usize, max_packet_size: u16) -> usize {
+    buffer_len.min(usize::from(max_packet_size.max(1)))
+}
+
 /// Result of a raw interrupt read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReadOutcome {
@@ -156,4 +173,16 @@ pub enum ReadReport {
     Disconnected,
     Malformed(protocol::DecodeError),
     Error(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::transfer_length;
+
+    #[test]
+    fn transfer_length_is_clamped_to_max_packet_size() {
+        assert_eq!(transfer_length(64, 13), 13);
+        assert_eq!(transfer_length(8, 13), 8);
+        assert_eq!(transfer_length(64, 0), 1);
+    }
 }

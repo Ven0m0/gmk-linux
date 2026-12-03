@@ -447,7 +447,7 @@ pub fn probe_device(selector: Option<DeviceSelector>) -> Result<Probe> {
     let interface = InterfaceSummary::from(&interface_desc);
     let endpoint = EndpointSummary::from(&endpoint_desc);
 
-    let device = OpenDevice::open(handle, INTERFACE_NUMBER, ENDPOINT_ADDRESS)?;
+    let device = OpenDevice::open(handle, INTERFACE_NUMBER, ENDPOINT_ADDRESS, endpoint.max_packet_size)?;
     let kernel_driver_active = device.kernel_driver_active();
     let detached_kernel_driver = device.detached_kernel_driver();
 
