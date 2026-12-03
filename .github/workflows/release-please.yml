@@ -4,8 +4,8 @@ name: Release
 # Conventional Commits. On every push to main it opens or updates a release
 # pull request. When the release PR is merged, googleapis/release-please-action
 # creates a tag and GitHub Release; the build job below is gated on the
-# action's `release_created` output and attaches the Arch package and the
-# standalone binary to that release.
+# action's `release_created` output and attaches the Arch package to that
+# release.
 #
 # Everything lives in one workflow so no cross-workflow triggering (which
 # would require a PAT - GITHUB_TOKEN events cannot start other workflows).
@@ -120,13 +120,9 @@ jobs:
         run: |
           rm -f gmk-linux-debug-*.pkg.tar.zst
           mv gmk-linux-[0-9]*-x86_64.pkg.tar.zst "gmk-linux-x86_64${{ matrix.suffix }}.pkg.tar.zst"
-      - name: Extract standalone binary
-        run: |
-          bsdtar -xf "gmk-linux-x86_64${{ matrix.suffix }}.pkg.tar.zst" usr/bin/gmk-linux
-          mv usr/bin/gmk-linux "gmk-linux-x86_64${{ matrix.suffix }}"
       - name: Compute SHA-256
         run: |
-          sha256sum "gmk-linux-x86_64${{ matrix.suffix }}.pkg.tar.zst" "gmk-linux-x86_64${{ matrix.suffix }}" > "sha256sums-linux${{ matrix.suffix }}.txt"
+          sha256sum "gmk-linux-x86_64${{ matrix.suffix }}.pkg.tar.zst" > "sha256sums-linux${{ matrix.suffix }}.txt"
           cat "sha256sums-linux${{ matrix.suffix }}.txt"
       - name: Upload to release
         env:
@@ -134,6 +130,5 @@ jobs:
         run: |
           gh release upload "${{ needs.create-tag.outputs.tag_name || needs.release-please.outputs.tag_name }}" \
             "gmk-linux-x86_64${{ matrix.suffix }}.pkg.tar.zst" \
-            "gmk-linux-x86_64${{ matrix.suffix }}" \
             "sha256sums-linux${{ matrix.suffix }}.txt" \
             --clobber
