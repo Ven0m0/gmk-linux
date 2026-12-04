@@ -4,6 +4,7 @@
 //! decoder ([`protocol`]), host-independent mapping and configuration,
 //! virtual output ([`output`]), and the command-line interface ([`cli`]).
 
+pub mod bindings;
 pub mod cli;
 pub mod config;
 pub mod keys;

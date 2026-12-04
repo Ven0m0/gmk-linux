@@ -7,4 +7,4 @@ pub mod keyboard;
 pub mod stick;
 
 pub use keyboard::{Direction, KEY_SLOTS, KeyEvent, KeyEvents, KeyboardKeys, KeyboardState, MAX_KEY_EVENTS};
-pub use stick::{ResponseCurve, StickMapper, StickOutput, StickSettings, axis_to_i16, normalize_axis};
+pub use stick::{ResponseCurve, StickMapper, StickOutput, StickSettings, apply_response, axis_to_i16, normalize_axis};

@@ -1,7 +1,7 @@
 # gmk-linux
 
 Native Linux userspace driver for Gaming Mod Kits joystick devices. The full
-requirements, architecture, and acceptance criteria are in [`PLAN.md`](PLAN.md).
+requirements, architecture, and acceptance criteria are in [`plan.md`](plan.md).
 The verified wire format is in [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
 
 ## Status
@@ -20,11 +20,11 @@ The host-independent layers and the Linux driver implementation are present:
 - `list`, `probe`, and raw report dumping
 - Unit tests, synthetic report-to-event integration tests, and hardware-gated tests
 
-The Linux runtime path has been exercised in WSL2 (Arch Linux) with the
-physical controller passed through via usbipd. That validates the kernel,
-udev, libusb, and uinput paths, but it is not a native Linux host. Run the
-acceptance checks in `PLAN.md` on native Linux before treating hardware
-support as fully verified.
+The Linux runtime path has been exercised on a native Linux host with the
+physical controller attached. The USB claim, libusb interrupt reads, decoder,
+mapper, uinput output, and Ctrl-C shutdown all work without root after the
+udev rule is installed. The 0483:5751 variant and L3 button are still
+unverified.
 
 ### Hardware verification
 
@@ -35,14 +35,14 @@ support as fully verified.
 | `0483:5750` L3 button | Not present on the tested unit |
 | `0483:5751` | Not tested |
 | `list`, `probe`, interrupt read, decoder | Passed against the attached unit via libusb |
-| Linux runtime in WSL2 (Arch, usbip passthrough) | Passed: about 942 reports/s, uinput gamepad and keyboard, clean Ctrl-C shutdown |
-| Native Linux kernel runtime, udev, uinput | Not yet verified |
+| Native Linux uinput gamepad | Passed: 6131 `SYN_REPORT` batches, X -32702..32595, Y -32750..32767 |
+| Native Linux uinput keyboard | Passed: virtual keyboard created, clean Ctrl-C shutdown |
+| A button end to end | Passed: 11 press/release pairs observed as `BTN_SOUTH` |
+| Non-root access through udev `uaccess` | Passed |
+| Replug/reconnect | Not yet exercised on native Linux |
 
-The hardware tests in this repository were run on a Windows development host
-using libusb, and the Linux runtime was exercised in WSL2 with usbip. The
-supported runtime target remains native Linux. Do not claim Linux hardware
-support is proven until the acceptance checks in `PLAN.md` pass on a native
-Linux system.
+The remaining unverified items are the 0483:5751/L3 model, other button usages,
+and replug recovery. The tested unit is a 0483:5750.
 
 ## Target
 
@@ -195,12 +195,13 @@ little-endian `i16`, then Z/Rx as `i16` and Ry/Rz as `u8`. X is negative to the
 left and positive to the right; Y is negative up and positive down. The A
 button is HID usage 13. L3 is usage 7 and is only expected on `0483:5751`.
 
-The HID report descriptor exposed by the tested firmware does not match the
-actual reports. See [`docs/PROTOCOL.md`](docs/PROTOCOL.md) for the evidence and
-the descriptor conflict.
+The HID report descriptor exposed by the tested firmware matches the 13-byte
+reports. See [`docs/PROTOCOL.md`](docs/PROTOCOL.md) for the descriptor bytes and
+the evidence.
 
 ## Roadmap
 
-1. Linux hardware acceptance of uinput output and the run loop: `evtest`,
-   Steam/SDL, keyboard mode, replug, non-root access, idle CPU
+1. Verify the remaining native Linux acceptance items: Steam/SDL detection,
+   replug/reconnect, and idle CPU use
 2. Snap-76, once its angular semantics are specified and tested
+3. Verify the 0483:5751 model and its L3 button

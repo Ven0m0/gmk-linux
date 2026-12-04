@@ -1,9 +1,10 @@
 # USB protocol investigation
 
-Status: the report layout below is verified on a physical **0483:5750**
-("GMK Joystick") using the Windows HID API and a libusb interrupt-read probe.
-The Linux runtime, the 0483:5751 variant, and its L3 button are not yet
-verified on hardware. Do not treat the legacy notes as authoritative.
+Status: the report layout and the Linux runtime path below are verified on a
+physical **0483:5750** ("GMK Joystick") on a native Linux host, using `rusb`
+for USB access and `uinput`/`evdev` for output. The 0483:5751 variant and its
+L3 button are not yet verified on hardware. Do not treat the legacy notes as
+authoritative.
 
 ## Hardware identity
 
@@ -25,40 +26,51 @@ verified on hardware. Do not treat the legacy notes as authoritative.
 | Input report length | 13 bytes including report ID |
 | Output/feature reports | none |
 
-### Descriptor conflict on the tested firmware
+### Descriptors on the tested unit
 
-The firmware exposes three inconsistent declared report-descriptor lengths.
-None of them matches the 13-byte reports that the device actually sends.
+The current Linux `rusb` probe returns a consistent set of descriptors on the
+tested unit. The HID report descriptor is 65 bytes, which matches the length
+declared by the HID descriptor, and it describes the 13-byte report that the
+device actually sends.
 
-| Source | Declared length | Content |
-|---|---|---|
-| libusb parsed interface extra | 65 bytes | HID descriptor `09 21 11 01 00 01 22 41 00` |
-| Raw configuration descriptor | `0x1400` (5120) | HID descriptor `09 21 10 01 00 01 22 00 14` |
-| HID report descriptor request | 20 bytes returned | `06 01 00 09 05 a1 01 09 01 15 00 25 ff 75 08 95 0c 81 00 c0` |
+| Source | Value |
+|---|---|
+| HID descriptor | `09 21 11 01 00 01 22 41 00` (report descriptor length `0x0041` = 65) |
+| HID report descriptor request | 65 bytes, listed below |
+| Endpoint `0x81` | interrupt IN, `wMaxPacketSize = 13`, `bInterval = 1` |
 
-The returned report descriptor describes a 12-byte, 8-bit array with no report
-ID, while the device actually sends 13-byte report-ID-1 reports containing 16
-buttons and six axes. The descriptor is therefore not usable for decoding.
-The driver reports it for diagnostics only.
-
-The raw configuration descriptor also declares endpoint `0x81` with
-`wMaxPacketSize = 12` and `bInterval = 10`, while libusb parses the same
-endpoint as 13 bytes and interval 1. The actual reports are 13 bytes at roughly
-950-970 Hz. The decoder requires 13-byte reports, and reads use a 64-byte
-buffer. Do not size the read buffer from the endpoint descriptor.
-
-Raw configuration descriptor observed:
+The complete report descriptor returned by the device:
 
 ```text
-09 02 22 00 01 01 00 80 32
-09 04 00 00 01 03 00 00 00
-09 21 10 01 00 01 22 00 14
-07 05 81 03 0c 00 0a
+05 01 09 05 a1 01 a1 00 85 01 05 09 19 01 29 10 15 00 25 01
+95 10 75 01 81 02 05 01 09 30 09 31 09 32 09 33 16 00 80 26
+ff 7f 75 10 95 04 81 02 09 34 09 35 15 00 26 ff 00 75 08 95
+02 81 02 c0 c0
+```
+
+It declares report ID `0x01`, 16 one-bit buttons (usages 1 through 16), four
+signed 16-bit axes (X, Y, Z, Rx), and two unsigned 8-bit axes (Ry, Rz). That
+matches the confirmed 13-byte report layout.
+
+An earlier investigation reported a 20-byte descriptor request and a raw
+configuration descriptor with a 12-byte endpoint packet size and interval 10.
+That observation is not reproducible with the current Linux probe and is
+superseded by the values above. The decoder still validates every report
+strictly rather than trusting descriptor lengths.
+
+Raw configuration descriptor observed on the tested unit:
+
+```text
+09 02 22 00 01 01 40 80 32
+09 04 00 00 01 03 00 00 01
+09 21 11 01 00 01 22 41 00
+07 05 81 03 0d 00 01
 ```
 
 Breakdown: configuration total length 34, one interface, bus-powered, 100 mA;
-interface 0 with one endpoint; HID class; HID descriptor with `bcdHID 0x0110`;
-endpoint `0x81` interrupt IN, `wMaxPacketSize 0x000c`, `bInterval 0x0a`.
+interface 0 with one endpoint; HID class; HID descriptor with `bcdHID 0x0111`
+and a 65-byte report descriptor; endpoint `0x81` interrupt IN,
+`wMaxPacketSize 0x000d` (13), `bInterval 0x01`.
 
 ## Confirmed report layout
 
@@ -106,15 +118,16 @@ reading the resulting X/Y values:
 This matches the Linux `ABS_X`/`ABS_Y` convention (negative is left/up). The
 driver must not invert Y to match the Xbox convention.
 
-Neutral is X = 0, Y = 0. The observed full-scale range on the tested unit was
-X -32669..32290 and Y -32620..32269, within the declared `i16` range
--32768..32767.
+Neutral is X = 0, Y = 0. The observed full-scale range during a native Linux
+capture was X -32702..32595 and Y -32750..32767, within the declared `i16`
+range -32768..32767.
 
 ### Report rate
 
-The device sends at approximately 950-970 Hz. Captures observed 1944 reports
-in 2 seconds, 11514 in 12 seconds, and 17072 in 18 seconds. Avoid per-report
-logging, heap allocation, and uinput writes on this path.
+The device sends at roughly 835-970 Hz depending on the host and capture. A
+native Linux capture recorded 2504 reports in 3 seconds (about 835 Hz); earlier
+Windows captures observed 950-970 Hz. Avoid per-report logging, heap
+allocation, and uinput writes on this path.
 
 ## Legacy layout comparison
 
@@ -138,30 +151,32 @@ button usages, but only usage 13 (A) has been observed so far.
   report length, value-cap ranges, and field offsets. Synthetic marker reports
   confirmed the byte positions.
 - Raw captures: a neutral report is
-  `01 00 00 00 00 00 00 00 00 00 00 00 00`; 2810 consecutive neutral samples
-  were observed over 3 seconds. A circle capture and an 18-second labeled
-  capture confirmed live X/Y values and the A button.
-- libusb probe on the same unit: enumeration, interface 0, endpoint `0x81`
-  interrupt IN, 13-byte interrupt reads at roughly 979 Hz, and raw descriptor
-  reads. The integration tests in `tests/hardware.rs` exercise this path.
+  `01 00 00 00 00 00 00 00 00 00 00 00 00`. A native Linux `probe --dump`
+  captured 2504 consecutive neutral samples over 3 seconds. A labeled capture
+  with the stick moved and A pressed confirmed live X/Y values and the A button.
+- Native Linux runtime: `rusb` enumeration and interface 0 claim, endpoint
+  `0x81` interrupt IN, 13-byte reads, the decoder, the mapper, and uinput
+  output. The final capture observed 6131 `SYN_REPORT` batches, X
+  -32702..32595, Y -32750..32767, and 11 A-button press/release pairs.
+- The integration tests in `tests/hardware.rs` exercise the USB path when a
+  device is attached.
 - The 22-second capture that showed only zeros was taken while the device was
   not being moved. It is not evidence of a broken device.
 
 ## Open questions
 
 - Confirm the 0483:5751 L3 button and whether its report layout differs.
-- Confirm interface 0 and endpoint `0x81` descriptors with `lsusb -v` on Linux,
-  including the endpoint max packet size and interval. The Windows libusb HID
-  backend and the raw descriptor disagree.
 - Determine whether Z, Rx, Ry, and Rz ever carry data on other units or modes.
   They were always zero on the tested 0483:5750.
 - Confirm the remaining button usages 1-12 and 14-16 with physical presses.
-- Confirm behavior after replug and on a Linux kernel with the HID driver bound.
+- Confirm reconnect behavior after an unplug/replug on native Linux.
+- Confirm that Steam/SDL identifies the virtual gamepad as a controller.
 
 ## Safety rules for the implementation
 
 - Require exactly 13 bytes and report ID `0x01`; never silently strip byte 0.
-- Treat the HID descriptor and its declared lengths as unreliable.
+- Validate the actual report length and ID rather than trusting descriptor
+  lengths alone.
 - Read with a finite timeout. A timeout is idle, not disconnect.
 - Claim only interface 0 and only after verifying endpoint `0x81` is interrupt
   IN.

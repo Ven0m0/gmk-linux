@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::bindings::{BindingConfig, BindingSource, BindingTarget, ButtonInput, GamepadButton, JoystickInput};
 use crate::keys::Key;
 use crate::mapping::keyboard::KeyboardKeys;
 use crate::mapping::stick::{ResponseCurve, StickSettings};
@@ -47,6 +48,10 @@ pub struct Config {
     pub stick: StickConfig,
     #[serde(default)]
     pub keyboard: KeyboardConfig,
+    /// Optional explicit bindings. An empty list selects the built-in mapping
+    /// for the configured output mode.
+    #[serde(default)]
+    pub bindings: Vec<BindingConfig>,
 }
 
 impl Default for Config {
@@ -57,6 +62,7 @@ impl Default for Config {
             output: OutputConfig::default(),
             stick: StickConfig::default(),
             keyboard: KeyboardConfig::default(),
+            bindings: Vec::new(),
         }
     }
 }
@@ -109,22 +115,8 @@ impl Config {
             )));
         }
 
-        if let Some(name) = &self.output.name {
-            if name.trim().is_empty() {
-                return Err(ConfigError::Invalid("output.name must not be empty".to_string()));
-            }
-            if name.len() > MAX_OUTPUT_NAME_BYTES {
-                return Err(ConfigError::Invalid(format!(
-                    "output.name must be at most {MAX_OUTPUT_NAME_BYTES} bytes, got {}",
-                    name.len()
-                )));
-            }
-            if name.chars().any(char::is_control) {
-                return Err(ConfigError::Invalid(
-                    "output.name must not contain control characters".to_string(),
-                ));
-            }
-        }
+        validate_output_name("output.name", self.output.name.as_deref())?;
+        validate_output_name("output.keyboard_name", self.output.keyboard_name.as_deref())?;
 
         if !self.stick.rotation_deg.is_finite()
             || !(-MAX_ROTATION_DEG..=MAX_ROTATION_DEG).contains(&self.stick.rotation_deg)
@@ -149,29 +141,149 @@ impl Config {
             )));
         }
 
-        if self.stick.snap76 {
-            return Err(ConfigError::Invalid(
-                "stick.snap76 is reserved but not implemented: its angular semantics are not \
-                 specified in PLAN.md, so enabling it would guess at behavior; leave it false"
-                    .to_string(),
-            ));
-        }
-
         if let Some((key, _)) = self.keyboard.keys().duplicate_pair() {
             return Err(ConfigError::Invalid(format!(
                 "keyboard keys must be distinct; '{key}' is configured more than once"
             )));
         }
 
+        crate::bindings::validate(&self.bindings).map_err(ConfigError::Invalid)?;
+
         Ok(())
     }
 
-    /// The validated output name, or a mode-specific default.
+    /// The validated primary output name, or a mode-specific default.
     pub fn output_name(&self) -> &str {
-        self.output.name.as_deref().unwrap_or(match self.output.mode {
-            OutputMode::Gamepad => "GMK Virtual Gamepad",
-            OutputMode::Keyboard => "GMK Virtual Keyboard",
-        })
+        match self.output.mode {
+            OutputMode::Gamepad => self.gamepad_name(),
+            OutputMode::Keyboard => self.keyboard_name(),
+            OutputMode::Both => self.output.name.as_deref().unwrap_or("GMK Virtual Gamepad + Keyboard"),
+        }
+    }
+
+    /// Name for the gamepad device in gamepad and both modes.
+    pub fn gamepad_name(&self) -> &str {
+        match self.output.mode {
+            OutputMode::Gamepad | OutputMode::Both => self.output.name.as_deref().unwrap_or("GMK Virtual Gamepad"),
+            OutputMode::Keyboard => "GMK Virtual Gamepad",
+        }
+    }
+
+    /// Name for the keyboard device in keyboard and both modes.
+    pub fn keyboard_name(&self) -> &str {
+        match self.output.mode {
+            OutputMode::Keyboard => self.output.name.as_deref().unwrap_or("GMK Virtual Keyboard"),
+            OutputMode::Both => self.output.keyboard_name.as_deref().unwrap_or("GMK Virtual Keyboard"),
+            OutputMode::Gamepad => "GMK Virtual Keyboard",
+        }
+    }
+
+    /// Returns explicit bindings, or the built-in mapping for the output mode.
+    ///
+    /// The L3 input and output are omitted when the attached model does not
+    /// have a stick click.
+    pub fn bindings(&self, has_l3: bool) -> Vec<BindingConfig> {
+        if !self.bindings.is_empty() {
+            return self.bindings.clone();
+        }
+
+        let mut bindings = Vec::new();
+        if matches!(self.output.mode, OutputMode::Gamepad | OutputMode::Both) {
+            self.push_gamepad_defaults(&mut bindings, has_l3);
+        }
+        if matches!(self.output.mode, OutputMode::Keyboard | OutputMode::Both) {
+            self.push_keyboard_defaults(&mut bindings, has_l3);
+        }
+        bindings
+    }
+
+    fn default_joystick_source(&self) -> BindingSource {
+        let settings = self.stick.settings();
+        BindingSource::Joystick {
+            joystick: JoystickInput::Left,
+            axis: None,
+            rotation_deg: settings.rotation_deg,
+            deadzone: settings.deadzone,
+            response: settings.response,
+            snap76: settings.snap76,
+            snap76_intensity: settings.snap76_intensity,
+            invert_x: settings.invert_x,
+            invert_y: settings.invert_y,
+        }
+    }
+
+    fn push_gamepad_defaults(&self, bindings: &mut Vec<BindingConfig>, has_l3: bool) {
+        bindings.push(BindingConfig {
+            source: self.default_joystick_source(),
+            target: BindingTarget::Joystick {
+                joystick: JoystickInput::Left,
+            },
+        });
+        bindings.push(BindingConfig {
+            source: BindingSource::Button { button: ButtonInput::A },
+            target: BindingTarget::Button {
+                button: GamepadButton::A,
+            },
+        });
+        if has_l3 {
+            bindings.push(BindingConfig {
+                source: BindingSource::Button {
+                    button: ButtonInput::LeftThumb,
+                },
+                target: BindingTarget::Button {
+                    button: GamepadButton::LeftThumb,
+                },
+            });
+        }
+    }
+
+    fn push_keyboard_defaults(&self, bindings: &mut Vec<BindingConfig>, has_l3: bool) {
+        bindings.push(BindingConfig {
+            source: self.default_joystick_source(),
+            target: BindingTarget::Directions {
+                left: self.keyboard.left,
+                up: self.keyboard.up,
+                right: self.keyboard.right,
+                down: self.keyboard.down,
+            },
+        });
+        bindings.push(BindingConfig {
+            source: BindingSource::Button { button: ButtonInput::A },
+            target: BindingTarget::Keyboard {
+                keys: vec![self.keyboard.button_a],
+            },
+        });
+        if has_l3 {
+            bindings.push(BindingConfig {
+                source: BindingSource::Button {
+                    button: ButtonInput::LeftThumb,
+                },
+                target: BindingTarget::Keyboard {
+                    keys: vec![self.keyboard.button_l3],
+                },
+            });
+        }
+    }
+
+    /// Rejects explicit targets the attached model cannot produce.
+    pub fn validate_for_device(&self, has_l3: bool) -> Result<(), ConfigError> {
+        if has_l3 {
+            return Ok(());
+        }
+
+        for (index, binding) in self.bindings.iter().enumerate() {
+            if matches!(
+                binding.target,
+                BindingTarget::Button {
+                    button: GamepadButton::LeftThumb
+                }
+            ) {
+                return Err(ConfigError::Invalid(format!(
+                    "bindings[{index}] targets left_thumb, but this model has no L3 stick click"
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// The configured selector, if a product ID was set.
@@ -226,6 +338,7 @@ pub enum OutputMode {
     #[default]
     Gamepad,
     Keyboard,
+    Both,
 }
 
 /// Output section.
@@ -236,6 +349,9 @@ pub struct OutputConfig {
     pub mode: OutputMode,
     #[serde(default)]
     pub name: Option<String>,
+    /// Keyboard device name in `both` mode. `name` remains the gamepad name.
+    #[serde(default)]
+    pub keyboard_name: Option<String>,
 }
 
 /// Stick processing section.
@@ -279,6 +395,8 @@ impl StickConfig {
             rotation_deg: self.rotation_deg,
             deadzone: self.deadzone,
             response: self.response,
+            snap76: self.snap76,
+            snap76_intensity: self.snap76_intensity,
             invert_x: self.invert_x,
             invert_y: self.invert_y,
         }
@@ -359,6 +477,27 @@ const fn default_deadzone() -> f64 {
 
 const fn default_snap76_intensity() -> u32 {
     DEFAULT_SNAP76_INTENSITY
+}
+
+fn validate_output_name(field: &str, name: Option<&str>) -> Result<(), ConfigError> {
+    let Some(name) = name else {
+        return Ok(());
+    };
+    if name.trim().is_empty() {
+        return Err(ConfigError::Invalid(format!("{field} must not be empty")));
+    }
+    if name.len() > MAX_OUTPUT_NAME_BYTES {
+        return Err(ConfigError::Invalid(format!(
+            "{field} must be at most {MAX_OUTPUT_NAME_BYTES} bytes, got {}",
+            name.len()
+        )));
+    }
+    if name.chars().any(char::is_control) {
+        return Err(ConfigError::Invalid(format!(
+            "{field} must not contain control characters"
+        )));
+    }
+    Ok(())
 }
 
 /// The default configuration path: `$XDG_CONFIG_HOME/gmk-linux/config.toml`,
@@ -548,12 +687,15 @@ button_l3 = "KEY_LEFTSHIFT"
     }
 
     #[test]
-    fn rejects_invalid_snap_intensity_and_enabling_snap() {
+    fn accepts_snap_settings_and_rejects_bad_intensity() {
+        let config = Config::from_toml("version = 1\n[stick]\nsnap76 = true\nsnap76_intensity = 35\n")
+            .expect("snap settings should validate");
+        assert!(config.stick.snap76);
+        assert!(config.stick.settings().snap76);
+        assert_eq!(config.stick.settings().snap76_intensity, 35);
+
         let message = invalid("version = 1\n[stick]\nsnap76_intensity = 101\n");
         assert!(message.contains("snap76_intensity"), "{message}");
-
-        let message = invalid("version = 1\n[stick]\nsnap76 = true\n");
-        assert!(message.contains("not implemented"), "{message}");
     }
 
     #[test]

@@ -25,6 +25,10 @@ pub struct StickSettings {
     /// Radial deadzone in normalized units, `0.0..=1.0`.
     pub deadzone: f64,
     pub response: ResponseCurve,
+    /// Port of the Windows driver's Snap-76 angular correction.
+    pub snap76: bool,
+    /// Distance in degrees from the horizontal that remains unsnapped.
+    pub snap76_intensity: u32,
     pub invert_x: bool,
     pub invert_y: bool,
 }
@@ -35,6 +39,8 @@ impl Default for StickSettings {
             rotation_deg: 0.0,
             deadzone: 0.10,
             response: ResponseCurve::Linear,
+            snap76: false,
+            snap76_intensity: 20,
             invert_x: false,
             invert_y: false,
         }
@@ -83,8 +89,45 @@ pub fn axis_to_i16(value: f32) -> i16 {
     scaled.round().clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16
 }
 
+/// Snap-76 boundaries in the original driver's Y-up coordinate system.
+const SNAP_RIGHT_ZONE_DEG: f32 = 10.0;
+const SNAP_LEFT_ZONE_DEG: f32 = 170.0;
+const SNAP_RIGHT_ANGLE_DEG: f32 = 14.0;
+const SNAP_LEFT_ANGLE_DEG: f32 = 166.0;
+
+/// Applies the Windows driver's Snap-76 correction to a rotated vector.
+///
+/// The original implementation works in Y-up coordinates and only checks the
+/// upper half-plane. This function converts to that convention, applies the
+/// same strict boundaries, and converts the result back to the Y-down
+/// orientation used everywhere else in this crate. The magnitude is preserved.
+fn apply_snap76(x: f32, y: f32, intensity: u32) -> (f32, f32) {
+    let intensity = intensity as f32;
+    let angle_up = (-y).atan2(x);
+    let right_zone = SNAP_RIGHT_ZONE_DEG.to_radians();
+    let left_zone = SNAP_LEFT_ZONE_DEG.to_radians();
+    let right_angle = (90.0 - intensity).to_radians();
+    let left_angle = (90.0 + intensity).to_radians();
+
+    let target = if angle_up > right_zone && angle_up < right_angle {
+        Some(SNAP_RIGHT_ANGLE_DEG.to_radians())
+    } else if angle_up < left_zone && angle_up > left_angle {
+        Some(SNAP_LEFT_ANGLE_DEG.to_radians())
+    } else {
+        None
+    };
+
+    match target {
+        Some(angle) => {
+            let magnitude = (x * x + y * y).sqrt();
+            (magnitude * angle.cos(), -magnitude * angle.sin())
+        }
+        None => (x, y),
+    }
+}
+
 /// Applies a configured response curve to one normalized axis.
-fn apply_curve(value: f32, curve: ResponseCurve) -> f32 {
+pub fn apply_response(value: f32, curve: ResponseCurve) -> f32 {
     match curve {
         ResponseCurve::Linear => value,
         // The legacy curve is intentionally kept literal: it reduces small
@@ -115,13 +158,12 @@ impl StickMapper {
         self.settings
     }
 
-    /// Maps one raw stick sample.
+    /// Applies normalization, inversion, rotation, and Snap-76 without a
+    /// deadzone or response curve.
     ///
-    /// Order: normalize, invert, rotate, radial deadzone, response, clamp.
-    /// The deadzone is applied to the vector magnitude; at or below it the
-    /// output is exactly neutral. Above it the magnitude is preserved, with no
-    /// rescaling to fill the remaining range.
-    pub fn map(&self, x: i16, y: i16) -> StickOutput {
+    /// Axis-specific bindings use this so they can apply the original
+    /// per-axis deadzone instead of the radial one.
+    pub fn map_rotated(&self, x: i16, y: i16) -> StickOutput {
         let mut x = normalize_axis(x);
         let mut y = normalize_axis(y);
 
@@ -139,14 +181,34 @@ impl StickMapper {
             y = rotated_y;
         }
 
-        let magnitude = (x * x + y * y).sqrt();
+        if self.settings.snap76 {
+            (x, y) = apply_snap76(x, y, self.settings.snap76_intensity);
+        }
+
+        StickOutput { x, y }
+    }
+
+    /// Applies the configured response curve to one normalized axis.
+    pub fn apply_response(&self, value: f32) -> f32 {
+        apply_response(value, self.settings.response)
+    }
+
+    /// Maps one raw stick sample.
+    ///
+    /// Order: normalize, invert, rotate, Snap-76, radial deadzone, response,
+    /// clamp. The deadzone is applied to the vector magnitude; at or below it
+    /// the output is exactly neutral. Above it the magnitude is preserved, with
+    /// no rescaling to fill the remaining range.
+    pub fn map(&self, x: i16, y: i16) -> StickOutput {
+        let rotated = self.map_rotated(x, y);
+        let magnitude = (rotated.x * rotated.x + rotated.y * rotated.y).sqrt();
         if magnitude <= self.settings.deadzone as f32 {
             return StickOutput::ZERO;
         }
 
         StickOutput {
-            x: apply_curve(x, self.settings.response).clamp(-1.0, 1.0),
-            y: apply_curve(y, self.settings.response).clamp(-1.0, 1.0),
+            x: self.apply_response(rotated.x),
+            y: self.apply_response(rotated.y),
         }
     }
 }
@@ -330,6 +392,76 @@ mod tests {
         assert_close(mapper.map(-16384, 0).x, -0.225);
         assert_close(mapper.map(i16::MAX, 0).x, 1.0);
         assert_close(mapper.map(i16::MIN, 0).x, -1.0);
+    }
+
+    fn snap_mapper(intensity: u32) -> StickMapper {
+        mapper(StickSettings {
+            deadzone: 0.0,
+            snap76: true,
+            snap76_intensity: intensity,
+            ..StickSettings::default()
+        })
+    }
+
+    fn raw_at(angle_up_deg: f32) -> (i16, i16) {
+        let radians = angle_up_deg.to_radians();
+        (axis_to_i16(radians.cos()), axis_to_i16(-radians.sin()))
+    }
+
+    fn angle_up(output: StickOutput) -> f32 {
+        (-output.y).atan2(output.x).to_degrees()
+    }
+
+    fn snapped_angle(angle_deg: f32, intensity: u32) -> f32 {
+        let radians = angle_deg.to_radians();
+        let (x, y) = apply_snap76(radians.cos(), -radians.sin(), intensity);
+        (-y).atan2(x).to_degrees()
+    }
+
+    #[test]
+    fn snap76_snaps_upward_diagonals_to_the_windows_angles() {
+        let (x, y) = raw_at(30.0);
+        let output = snap_mapper(20).map(x, y);
+        assert!((angle_up(output) - 14.0).abs() < 0.1, "got {}", angle_up(output));
+
+        let (x, y) = raw_at(150.0);
+        let output = snap_mapper(20).map(x, y);
+        assert!((angle_up(output) - 166.0).abs() < 0.1, "got {}", angle_up(output));
+    }
+
+    #[test]
+    fn snap76_boundaries_are_strict() {
+        assert!((snapped_angle(9.9999, 20) - 9.9999).abs() < 0.01);
+        assert!((snapped_angle(10.0001, 20) - 14.0).abs() < 0.01);
+        assert!((snapped_angle(69.9999, 20) - 14.0).abs() < 0.01);
+        assert!((snapped_angle(70.0001, 20) - 70.0001).abs() < 0.01);
+
+        assert!((snapped_angle(109.9999, 20) - 109.9999).abs() < 0.01);
+        assert!((snapped_angle(110.0001, 20) - 166.0).abs() < 0.01);
+        assert!((snapped_angle(169.9999, 20) - 166.0).abs() < 0.01);
+        assert!((snapped_angle(170.0001, 20) - 170.0001).abs() < 0.01);
+    }
+
+    #[test]
+    fn snap76_leaves_the_lower_half_plane_alone() {
+        for angle in [-30.0, -10.0, -170.0] {
+            assert!((snapped_angle(angle, 20) - angle).abs() < 0.01, "angle {angle}");
+        }
+    }
+
+    #[test]
+    fn snap76_intensity_zero_snaps_and_hundred_disables() {
+        assert!((snapped_angle(30.0, 0) - 14.0).abs() < 0.01);
+        assert!((snapped_angle(30.0, 100) - 30.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn snap76_preserves_magnitude() {
+        let (x, y) = raw_at(30.0);
+        let before = (normalize_axis(x).powi(2) + normalize_axis(y).powi(2)).sqrt();
+        let output = snap_mapper(20).map(x, y);
+        let after = (output.x * output.x + output.y * output.y).sqrt();
+        assert!((before - after).abs() < 1e-5, "before {before}, after {after}");
     }
 
     #[test]
