@@ -397,10 +397,8 @@ impl BindingSet {
                         ..
                     },
                     CompiledTarget::Keyboard(indices),
-                ) => {
-                    if normalized_trigger(input.trigger(*input_trigger)) > *deadzone {
-                        add_keys(&mut keyboard, indices);
-                    }
+                ) if normalized_trigger(input.trigger(*input_trigger)) > *deadzone => {
+                    add_keys(&mut keyboard, indices);
                 }
                 // Validation rejects every remaining combination.
                 _ => {}

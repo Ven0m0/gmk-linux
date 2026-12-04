@@ -40,6 +40,7 @@ unverified.
 | A button end to end | Passed: 11 press/release pairs observed as `BTN_SOUTH` |
 | Non-root access through udev `uaccess` | Passed |
 | Replug/reconnect | Not yet exercised on native Linux |
+| Raw device hidden from games (phantom right stick) | Passed on the installed system: raw `event`/`js` nodes root-only without `ID_INPUT_JOYSTICK`; service autostarts on plug-in. Not yet confirmed in a game |
 
 The remaining unverified items are the 0483:5751/L3 model, other button usages,
 and replug recovery. The tested unit is a 0483:5750.
@@ -173,6 +174,31 @@ Reconnect the controller after installing the rule. The rule uses
 than making the device world-writable. Keep the file numbered below `73`:
 `73-seat-late.rules` is what applies the `uaccess` ACL, and a tag added by a
 later rule file is too late.
+
+The rule also **hides the raw kernel joystick** (`GMK GMK Joystick`) from games.
+Its HID descriptor declares Ry and Rz as `0..255` axes that the firmware always
+reports as `0`, the minimum. SDL and Proton map Ry to the right stick, so a
+game that reads the raw device sees the right stick held fully up: the camera
+drifts upward, and the game keeps switching to controller prompts. The rule
+clears `ID_INPUT_JOYSTICK` on the raw `event`/`js` nodes and makes them
+root-only, so games use the driver's virtual gamepad instead. That gamepad
+exposes only X, Y, and A. As a result, the stick works in games only while
+`gmk-linux run` is active.
+
+### Autostart
+
+The package installs a systemd user unit, and the udev rule asks systemd to
+start it (`SYSTEMD_USER_WANTS`) whenever the stick is plugged in. When building
+by hand, install the unit yourself:
+
+```bash
+install -Dm644 systemd/gmk-linux.service ~/.config/systemd/user/gmk-linux.service
+systemctl --user daemon-reload
+```
+
+Then replug the stick and check `systemctl --user status gmk-linux`. The unit
+stops the driver with `SIGINT`, so `systemctl --user stop gmk-linux` releases
+every virtual control and reattaches the kernel driver, as Ctrl-C does.
 
 Gamepad and keyboard output use `/dev/uinput`. Load the module and confirm the
 node exists:

@@ -1,13 +1,30 @@
 # GMK Joystick (0483:5750) and GMK Joystick with L3 (0483:5751).
-# Grant the active seat user access through systemd-logind instead of making
-# the USB device node world-writable.
 #
-# Keep this file numbered below 73: 73-seat-late.rules invokes the `uaccess`
-# builtin, and a tag added by a later rule file is too late to receive an ACL.
-SUBSYSTEM=="usb", ATTR{idVendor}=="0483", ATTR{idProduct}=="5750", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTR{idVendor}=="0483", ATTR{idProduct}=="5751", TAG+="uaccess"
+# Keep this file numbered 70 and named so it sorts after 60-input-id.rules and
+# before 70-joystick.rules, 70-uaccess.rules, and 73-seat-late.rules: the
+# raw-device rule below must override ID_INPUT_JOYSTICK after input_id sets it
+# and before uaccess acts on it, and a uaccess tag added by a later rule file
+# is too late to receive an ACL.
 
-# The driver will create virtual gamepad/keyboard devices through uinput.
+# Grant the active seat user access to the USB device through systemd-logind
+# instead of making the node world-writable, and start the user service when
+# the stick is plugged in. The driver itself waits across unplug/replug.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0483", ATTR{idProduct}=="5750|5751", TAG+="uaccess", TAG+="systemd", ENV{SYSTEMD_USER_WANTS}+="gmk-linux.service"
+
+# Hide the raw kernel HID joystick from games. Its descriptor declares Ry and
+# Rz as 0..255 axes that the firmware always reports as 0, the minimum, so
+# SDL/Proton read the raw device as a right stick held fully up (camera drift,
+# constant controller-mode switching). Games must use the driver's virtual
+# gamepad instead, which exposes only the verified controls. Clearing
+# ID_INPUT_JOYSTICK hides the node from udev-based enumeration and keeps
+# 70-uaccess.rules from granting the seat user an ACL; root-only ownership also
+# hides it from SDL inside Steam's container, which probes evdev nodes directly
+# instead of reading udev properties. The driver talks to the USB device, not
+# to these nodes. The USB parent match does not apply to the uinput virtual
+# device, which has no USB parent.
+SUBSYSTEM=="input", KERNEL=="event*|js*", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="5750|5751", ENV{ID_INPUT_JOYSTICK}="", OWNER="root", GROUP="root", MODE="0600"
+
+# The driver creates virtual gamepad/keyboard devices through uinput.
 # Prefer uaccess. The group/mode fallback keeps the node usable on systems
 # where logind does not apply uaccess to uinput; add the user to the input
 # group only if that fallback is needed. Do not use MODE="0666"; that would

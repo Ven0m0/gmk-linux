@@ -122,6 +122,21 @@ Neutral is X = 0, Y = 0. The observed full-scale range during a native Linux
 capture was X -32702..32595 and Y -32750..32767, within the declared `i16`
 range -32768..32767.
 
+### Phantom axes on the raw kernel device
+
+The descriptor declares Z and Rx as signed 16-bit axes and Ry and Rz as
+unsigned 8-bit axes with logical range `0..255`. The firmware always sends 0
+for all four. For Z and Rx, 0 is centered. For Ry and Rz, 0 is the *minimum*.
+`EVIOCGABS` on the kernel's evdev node confirms this: Ry and Rz report value 0
+with range 0..255.
+
+SDL's generic Linux mapping, which Proton uses, assigns Rx/Ry to the right
+stick. A game reading the raw kernel device therefore sees the right stick
+held fully up. In Fortnite this showed up as constant upward camera movement
+and repeated switching from mouse to controller prompts. The udev rule hides
+the raw `event`/`js` nodes from games, and the virtual gamepad never
+advertises these axes.
+
 ### Report rate
 
 The device sends at roughly 835-970 Hz depending on the host and capture. A

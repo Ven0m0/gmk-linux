@@ -1,0 +1,15 @@
+[Unit]
+Description=GMK joystick userspace driver
+Documentation=https://github.com/Ven0m0/gmk-linux
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/gmk-linux run
+# The driver neutralizes virtual input and releases the USB interface on
+# SIGINT; plain SIGTERM would skip that path.
+KillSignal=SIGINT
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

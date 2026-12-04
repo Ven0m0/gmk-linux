@@ -300,6 +300,7 @@ fn mode_label(mode: OutputMode) -> &'static str {
     match mode {
         OutputMode::Gamepad => "gamepad",
         OutputMode::Keyboard => "keyboard",
+        OutputMode::Both => "both",
     }
 }
 
@@ -373,6 +374,9 @@ fn create_output(
     let output = match mode {
         OutputMode::Gamepad => VirtualOutput::gamepad(name, has_l3),
         OutputMode::Keyboard => VirtualOutput::keyboard(name, has_l3, keyboard),
+        OutputMode::Both => {
+            bail!("output mode \"both\" is not supported by the run loop yet; use \"gamepad\" or \"keyboard\"")
+        }
     };
 
     output.context("failed to create the virtual input device")
