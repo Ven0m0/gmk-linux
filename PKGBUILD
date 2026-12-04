@@ -3,7 +3,7 @@
 # shell: bash
 # shellcheck disable=SC2034,SC2154
 pkgname=gmk-linux
-pkgver=0.1.1 # x-release-please-version
+pkgver=0.2.0 # x-release-please-version
 pkgrel=1
 pkgdesc="Userspace Linux driver for GMK game controllers"
 arch=('x86_64')
