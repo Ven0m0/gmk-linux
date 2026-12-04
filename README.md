@@ -79,7 +79,18 @@ accessible. They are ignored by default.
 
 ## Arch package
 
-`PKGBUILD` builds from a source tarball. Run `makepkg` in a separate directory:
+`install.sh` automates the steps below. It packages the working tree, builds
+it with `makepkg` in a temporary directory, installs it with `pacman -U`, loads
+`uinput`, reloads the udev rules, and restarts the user service if it is
+running. Run it as your normal user; it asks for `sudo` once.
+
+```bash
+./install.sh             # build this checkout
+./install.sh --release   # build the tagged release from GitHub instead
+./install.sh --help      # --nocheck, --keep, --no-enable
+```
+
+To do it by hand: `PKGBUILD` builds from a source tarball. Run `makepkg` in a separate directory:
 inside the checkout, `makepkg` uses `src/` as its build directory, and `-C`
 would delete the repository's own `src/` tree.
 
