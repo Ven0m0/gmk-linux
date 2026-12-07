@@ -67,7 +67,7 @@ enum Command {
         #[arg(long)]
         dump: bool,
     },
-    /// Run the driver. Not implemented in this milestone.
+    /// Run the driver: map the stick to a virtual gamepad or keyboard.
     Run {
         /// Path to the configuration file.
         #[arg(long, value_name = "PATH")]

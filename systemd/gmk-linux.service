@@ -6,7 +6,7 @@ Documentation=https://github.com/Ven0m0/gmk-linux
 Type=simple
 ExecStart=/usr/bin/gmk-linux run
 # The driver neutralizes virtual input and releases the USB interface on
-# SIGINT; plain SIGTERM would skip that path.
+# SIGINT, SIGTERM, and SIGHUP; SIGINT matches the interactive Ctrl-C path.
 KillSignal=SIGINT
 Restart=on-failure
 RestartSec=2

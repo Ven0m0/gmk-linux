@@ -9,7 +9,8 @@ description = "Userspace Linux driver for GMK game controllers"
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
-ctrlc = "3"
+# `termination` also routes SIGTERM and SIGHUP through the cleanup path.
+ctrlc = { version = "3", features = ["termination"] }
 serde = { version = "1", features = ["derive"] }
 toml = "1"
 
