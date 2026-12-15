@@ -27,4 +27,4 @@ rusb = { version = "0.9.4", features = ["vendored"] }
 # Gamepad output; needs the ViGEmBus driver installed at runtime.
 vigem-client = "0.1.4"
 # Keyboard output through SendInput.
-windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse"] }
+windows-sys = { version = "0.101", features = ["Win32_UI_Input_KeyboardAndMouse"] }
