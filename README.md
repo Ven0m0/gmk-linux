@@ -42,7 +42,10 @@ unverified.
 | Replug/reconnect | Not yet exercised on native Linux |
 | Windows 11 + `0483:5750`: `list`, `probe --dump` | Passed: idle 13-byte reports read through `HidUsb` without Zadig; stick movement not yet captured |
 | Windows 11: ViGEm Xbox 360 pad (`cargo test --test windows_gamepad -- --ignored`) | Passed with synthetic input read back through XInput: X -32767, Y up = +32767, A, neutral reset, unplug on drop |
-| Windows 11 + `0483:5750`: `run` gamepad / keyboard | Starts and plugs in the ViGEm pad / key output; physical stick, A button and Ctrl-C cleanup not yet verified by hand |
+| Windows 11 + `0483:5750`: `probe --dump` with the physical stick | Passed: 13646 reports in 15 s, X/Y 16-bit words span 0..~63000, button byte 2 bit `0x10` set while A is held |
+| Windows 11 + `0483:5750`: `run` gamepad | Passed through XInput with the physical stick: LX -32718..32462, LY -32709..32718, up = positive Y (held up read LY 32394), A = `XINPUT_GAMEPAD_A`, one pad slot, slot gone after Ctrl-C |
+| Windows 11: `run` keyboard | Starts and sends key output; not verified with the physical stick |
+| Windows 11: HidHide | Passed: with the raw stick hidden and `gmk-linux.exe` whitelisted, `probe --dump` still reads it (libusb) and a non-whitelisted process sees only the virtual Xbox 360 pad (`winmm` lists 045E:028E only). Not yet confirmed in a game |
 | Raw device hidden from games (phantom right stick) | Passed on the installed system: raw `event`/`js` nodes root-only without `ID_INPUT_JOYSTICK`; service autostarts on plug-in. Not yet confirmed in a game |
 
 The remaining unverified items are the 0483:5751/L3 model, other button usages,
@@ -63,6 +66,16 @@ needed; the stick stays on the Windows HID driver.
   [ViGEmBus](https://github.com/nefarius/ViGEmBus) driver installed.
 - Keyboard mode uses `SendInput`. Windows blocks it from reaching elevated
   windows unless the driver runs elevated too.
+- `.\install.ps1` does all of the setup below in one go (cargo install, HidHide,
+  logon task); `-Uninstall` reverses it. Needs ViGEmBus and HidHide installed.
+- Games then see both the raw stick and the virtual pad. Hide the raw stick with
+  [HidHide](https://github.com/nefarius/HidHide): whitelist `gmk-linux.exe`,
+  hide the `HID\VID_0483&PID_5750\...` instance, and turn the cloak on (see
+  `HidHideCLI --dev-gaming`, `--app-reg`, `--dev-hide`, `--cloak-on`; needs an
+  elevated shell). libusb still reads the stick from the whitelisted binary.
+- To start at logon without a console window, register a per-user scheduled task
+  with action `conhost.exe --headless "%USERPROFILE%\.cargo\bin\gmk-linux.exe" run`,
+  trigger at logon, restart on failure every minute, no time limit.
 - The configured `[output] name` is ignored; neither backend has a device name.
 - Stick axes are limited to -32767..32767 on the virtual pad, so full deflection
   is symmetric.
