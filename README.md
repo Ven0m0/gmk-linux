@@ -40,6 +40,9 @@ unverified.
 | A button end to end | Passed: 11 press/release pairs observed as `BTN_SOUTH` |
 | Non-root access through udev `uaccess` | Passed |
 | Replug/reconnect | Not yet exercised on native Linux |
+| Windows 11 + `0483:5750`: `list`, `probe --dump` | Passed: idle 13-byte reports read through `HidUsb` without Zadig; stick movement not yet captured |
+| Windows 11: ViGEm Xbox 360 pad (`cargo test --test windows_gamepad -- --ignored`) | Passed with synthetic input read back through XInput: X -32767, Y up = +32767, A, neutral reset, unplug on drop |
+| Windows 11 + `0483:5750`: `run` gamepad / keyboard | Starts and plugs in the ViGEm pad / key output; physical stick, A button and Ctrl-C cleanup not yet verified by hand |
 | Raw device hidden from games (phantom right stick) | Passed on the installed system: raw `event`/`js` nodes root-only without `ID_INPUT_JOYSTICK`; service autostarts on plug-in. Not yet confirmed in a game |
 
 The remaining unverified items are the 0483:5751/L3 model, other button usages,
@@ -50,6 +53,28 @@ and replug recovery. The tested unit is a 0483:5750.
 CachyOS / Arch Linux, Rust stable (1.100.1 or newer). Initial hardware support
 targets the GMK Joystick (`0483:5750`) and the GMK Joystick with L3
 (`0483:5751`).
+
+## Windows
+
+`list`, `probe` and `run` work on Windows 11. No Zadig/WinUSB driver swap is
+needed; the stick stays on the Windows HID driver.
+
+- Gamepad mode shows up as a virtual Xbox 360 pad and needs the
+  [ViGEmBus](https://github.com/nefarius/ViGEmBus) driver installed.
+- Keyboard mode uses `SendInput`. Windows blocks it from reaching elevated
+  windows unless the driver runs elevated too.
+- The configured `[output] name` is ignored; neither backend has a device name.
+- Stick axes are limited to -32767..32767 on the virtual pad, so full deflection
+  is symmetric.
+- A freshly plugged pad briefly rejects its first reports; the driver retries
+  for up to about 200 ms instead of aborting.
+- `run` (all platforms) skips a malformed report and keeps going; USB errors
+  and unplugging still stop it.
+
+```powershell
+cargo build --release
+.\target\release\gmk-linux.exe run
+```
 
 ## System dependencies
 

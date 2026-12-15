@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Once;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 use anyhow::Context;
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
@@ -12,13 +12,15 @@ use crate::config::{Config, OutputMode};
 use crate::protocol;
 use crate::usb::{self, DeviceSelector};
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 use crate::mapping::stick::StickMapper;
 #[cfg(target_os = "linux")]
 use crate::output::uinput::VirtualOutput;
-#[cfg(target_os = "linux")]
+#[cfg(windows)]
+use crate::output::windows::VirtualOutput;
+#[cfg(any(target_os = "linux", windows))]
 use std::thread;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 use std::time::Duration;
 
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -280,15 +282,15 @@ fn dump_reports(device: &mut usb::OpenDevice) -> Result<()> {
 fn run_driver(config: Option<&Path>) -> Result<()> {
     let config = Config::load_or_default(config)?;
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     {
-        linux_run_driver(config)
+        run_loop(config)
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         bail!(
-            "the run mode requires Linux with uinput; configuration is valid (mode {}, name '{}'), \
+            "the run mode requires Linux (uinput) or Windows; configuration is valid (mode {}, name '{}'), \
              but virtual input devices cannot be created on this host",
             mode_label(config.output.mode),
             config.output_name()
@@ -304,8 +306,8 @@ fn mode_label(mode: OutputMode) -> &'static str {
     }
 }
 
-#[cfg(target_os = "linux")]
-fn linux_run_driver(config: Config) -> Result<()> {
+#[cfg(any(target_os = "linux", windows))]
+fn run_loop(config: Config) -> Result<()> {
     install_stop_handler()?;
 
     let mapper = StickMapper::new(config.stick.settings());
@@ -357,14 +359,14 @@ fn linux_run_driver(config: Config) -> Result<()> {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 fn connect(config: &Config) -> Result<usb::Probe> {
     let attached: Vec<u16> = usb::list_devices()?.iter().map(|device| device.id.product_id).collect();
     let product_id = config.resolve_product_id(&attached)?;
     usb::probe_device(Some(DeviceSelector::new(usb::VENDOR_ID, product_id)))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 fn create_output(
     mode: OutputMode,
     name: &str,
@@ -382,14 +384,14 @@ fn create_output(
     output.context("failed to create the virtual input device")
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DriveOutcome {
     Stopped,
     Disconnected,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 fn drive(device: &usb::OpenDevice, mapper: &StickMapper, output: &mut VirtualOutput) -> Result<DriveOutcome> {
     let mut buffer = [0u8; usb::MAX_REPORT_BUFFER];
 
@@ -403,9 +405,8 @@ fn drive(device: &usb::OpenDevice, mapper: &StickMapper, output: &mut VirtualOut
             }
             usb::ReadReport::Timeout | usb::ReadReport::Interrupted => {}
             usb::ReadReport::Disconnected => return Ok(DriveOutcome::Disconnected),
-            usb::ReadReport::Malformed(error) => {
-                bail!("received a malformed input report: {error}");
-            }
+            // One bad read must not stop the driver; the next report replaces it.
+            usb::ReadReport::Malformed(_) => {}
             usb::ReadReport::Error(message) => bail!("USB read failed: {message}"),
         }
     }
@@ -415,7 +416,7 @@ fn drive(device: &usb::OpenDevice, mapper: &StickMapper, output: &mut VirtualOut
 
 /// Waits for the remembered product ID to reappear. Returns `None` when Ctrl-C
 /// interrupted the wait.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 fn wait_for_reconnect(product_id: u16) -> Option<usb::Probe> {
     const RETRY_DELAY: Duration = Duration::from_millis(500);
     const STOP_CHECK: Duration = Duration::from_millis(50);

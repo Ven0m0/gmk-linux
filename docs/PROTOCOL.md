@@ -159,6 +159,22 @@ and X/Y). They are wrong for the rest:
 The legacy button bit assignments (usage 1-16) are consistent with the HID
 button usages, but only usage 13 (A) has been observed so far.
 
+## Vendor driver cross-check
+
+A static read of the shipped GMK Windows driver (v0.95.9, `GMKDriverNET.dll`,
+nothing executed) agrees with this layout. It reads 13-byte interrupt reports
+and ignores any read of another length, then drops byte 0. Payload bytes 0-1 are
+buttons (byte 0 bit 6 is L3, byte 1 bit 4 is A, which are usages 7 and 13).
+Bytes 2-5 are X/Y as `i16` little-endian. Bytes 6-9 (`i16`) and 10-11 (`u8`)
+sit at the offsets listed above; the vendor labels them right stick and
+triggers, while the HID descriptor labels them Z/Rx/Ry/Rz. The vendor negates
+left-stick Y before handing it to XInput, as this project does.
+
+Its joystick entries use interface 0, endpoint `0x81` and a 13-byte buffer for
+both `0x5750` and `0x5751`. The unsupported `0x5740` controller uses interface
+2, endpoint `0x83`. This is observed from the shipped binary; the layout is
+still only hardware-verified for the sections above.
+
 ## Evidence and method
 
 - Windows HID API: `HidP_GetCaps`, `HidP_GetValueCaps`,

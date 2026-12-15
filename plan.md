@@ -15,7 +15,7 @@ Deliver a small CLI application, sample configuration, udev rules, documentation
 
 - Target Linux; CachyOS/Arch Linux is the primary distribution.
 - Prefer Rust for the implementation.
-- Keep runtime dependencies small. Do not add a GUI toolkit, Electron, Wine, ViGEm, or a kernel driver.
+- Keep runtime dependencies small. Do not add a GUI toolkit, Electron, Wine, or a kernel driver of our own. Windows gamepad output uses the external ViGEmBus driver and keyboard output uses SendInput (user decision 2026-12-15).
 - Run as the logged-in user. Do not require the application itself to run as root.
 - Use Linux `uinput` to create virtual input devices. Follow the kernel's gamepad event conventions.
 - Use `rusb`/libusb for the known GMK USB interrupt interface unless hardware inspection establishes a better supported path.
