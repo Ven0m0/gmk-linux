@@ -132,3 +132,53 @@ jobs:
             "gmk-linux-x86_64${{ matrix.suffix }}.pkg.tar.zst" \
             "sha256sums-linux${{ matrix.suffix }}.txt" \
             --clobber
+  build-windows:
+    name: Build Windows x86_64${{ matrix.suffix }}
+    needs: [release-please, create-tag]
+    if: ${{ always() && (needs.release-please.outputs.release_created == 'true' || needs.create-tag.outputs.tag_name != '') }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    # Same CPU variants as Linux: generic x86-64 keeps the plain asset name, x86-64-v3 gets "-v3".
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cpu: x86-64
+            suffix: ""
+          - cpu: x86-64-v3
+            suffix: "-v3"
+    env:
+      TAG: ${{ needs.create-tag.outputs.tag_name || needs.release-please.outputs.tag_name }}
+      ASSET: gmk-linux-windows-x86_64${{ matrix.suffix }}.exe
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ needs.create-tag.outputs.tag_name || needs.release-please.outputs.tag_name }}
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+          targets: x86_64-pc-windows-msvc
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.cpu }}
+      - name: Build release binary
+        env:
+          RUSTFLAGS: -Ctarget-cpu=${{ matrix.cpu }}
+        run: cargo build --release --locked
+      - name: Rename binary and compute SHA-256
+        shell: pwsh
+        run: |
+          Copy-Item target\release\gmk-linux.exe $env:ASSET
+          $hash = (Get-FileHash $env:ASSET -Algorithm SHA256).Hash.ToLower()
+          "$hash  $env:ASSET" | Out-File -Encoding ascii "sha256sums-windows${{ matrix.suffix }}.txt"
+          Get-Content "sha256sums-windows${{ matrix.suffix }}.txt"
+      - name: Upload to release
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload $env:TAG $env:ASSET "sha256sums-windows${{ matrix.suffix }}.txt" --clobber
