@@ -1,7 +1,7 @@
 name: Build Windows
 
-# Windows is a development target only: it type-checks the host-independent
-# layers and exercises the USB probe. The supported runtime target is Linux.
+# Windows is a runtime target: keyboard output uses SendInput and gamepad
+# output uses the ViGEmBus driver, which must be installed on the user's machine.
 
 on:
   workflow_dispatch:

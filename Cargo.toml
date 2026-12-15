@@ -19,7 +19,12 @@ evdev = "0.13.2"
 rusb = "0.9.4"
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
-# The non-Linux build exists so the protocol/CLI layers and the USB probe can
-# be type-checked and exercised against the attached device on a development
-# host. The supported runtime target is Linux.
+# Windows is a runtime target (SendInput + ViGEmBus); other hosts only
+# type-check the protocol/CLI layers and the USB probe.
 rusb = { version = "0.9.4", features = ["vendored"] }
+
+[target.'cfg(windows)'.dependencies]
+# Gamepad output; needs the ViGEmBus driver installed at runtime.
+vigem-client = "0.1.4"
+# Keyboard output through SendInput.
+windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse"] }

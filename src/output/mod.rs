@@ -1,15 +1,19 @@
-//! Virtual output model and Linux uinput backend.
+//! Virtual output model and the Linux and Windows backends.
 //!
 //! The encoder types in [`gamepad`] and [`keyboard`] are host-independent and
-//! emit bounded, allocation-free batches of raw input events. [`uinput`]
+//! emit bounded, allocation-free batches of raw input events. `uinput`
 //! translates those batches into a Linux virtual device and adds the final
-//! `SYN_REPORT` exactly once per frame.
+//! `SYN_REPORT` exactly once per frame; `windows` translates them into a
+//! ViGEmBus Xbox 360 pad or `SendInput` key events.
 
 pub mod gamepad;
 pub mod keyboard;
 
 #[cfg(target_os = "linux")]
 pub mod uinput;
+
+#[cfg(windows)]
+pub mod windows;
 
 pub use gamepad::GamepadOutput;
 pub use keyboard::KeyboardOutput;
