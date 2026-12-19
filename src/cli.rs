@@ -13,7 +13,7 @@ use crate::protocol;
 use crate::usb::{self, DeviceSelector};
 
 #[cfg(any(target_os = "linux", windows))]
-use crate::mapping::stick::StickMapper;
+use crate::mapping::stick::{StickMapper, StickOutput};
 #[cfg(target_os = "linux")]
 use crate::output::uinput::VirtualOutput;
 #[cfg(windows)]
@@ -344,16 +344,18 @@ fn run_loop(config: Config) -> Result<()> {
             }
             DriveOutcome::Disconnected => {
                 println!("Device disconnected; waiting for it to return. Press Ctrl-C to stop.");
-                match wait_for_reconnect(product_id) {
-                    Some(reconnected) => {
-                        println!("Reconnected.");
-                        probe = reconnected;
-                    }
-                    None => {
-                        println!("Stopped.");
-                        return Ok(());
-                    }
-                }
+            }
+            DriveOutcome::Failed(message) => eprintln!("USB read failed: {message}; reopening the device."),
+        }
+
+        match wait_for_reconnect(product_id) {
+            Some(reconnected) => {
+                println!("Reconnected.");
+                probe = reconnected;
+            }
+            None => {
+                println!("Stopped.");
+                return Ok(());
             }
         }
     }
@@ -385,14 +387,42 @@ fn create_output(
 }
 
 #[cfg(any(target_os = "linux", windows))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum DriveOutcome {
     Stopped,
     Disconnected,
+    /// A USB read error; the device is reopened like after an unplug.
+    Failed(String),
+}
+
+/// Where `drive` reads reports from; a seam so tests can script reads.
+#[cfg(any(target_os = "linux", windows))]
+trait ReportSource {
+    fn read_report(&self, buffer: &mut [u8], timeout: Duration) -> usb::ReadReport;
 }
 
 #[cfg(any(target_os = "linux", windows))]
-fn drive(device: &usb::OpenDevice, mapper: &StickMapper, output: &mut VirtualOutput) -> Result<DriveOutcome> {
+impl ReportSource for usb::OpenDevice {
+    fn read_report(&self, buffer: &mut [u8], timeout: Duration) -> usb::ReadReport {
+        usb::OpenDevice::read_report(self, buffer, timeout)
+    }
+}
+
+/// Where `drive` sends mapped input; a seam so tests can record updates.
+#[cfg(any(target_os = "linux", windows))]
+trait InputSink {
+    fn update(&mut self, stick: StickOutput, a: bool, l3: bool) -> Result<()>;
+}
+
+#[cfg(any(target_os = "linux", windows))]
+impl InputSink for VirtualOutput {
+    fn update(&mut self, stick: StickOutput, a: bool, l3: bool) -> Result<()> {
+        VirtualOutput::update(self, stick, a, l3)
+    }
+}
+
+#[cfg(any(target_os = "linux", windows))]
+fn drive(device: &impl ReportSource, mapper: &StickMapper, output: &mut impl InputSink) -> Result<DriveOutcome> {
     let mut buffer = [0u8; usb::MAX_REPORT_BUFFER];
 
     while !STOP.load(Ordering::Relaxed) {
@@ -407,7 +437,7 @@ fn drive(device: &usb::OpenDevice, mapper: &StickMapper, output: &mut VirtualOut
             usb::ReadReport::Disconnected => return Ok(DriveOutcome::Disconnected),
             // One bad read must not stop the driver; the next report replaces it.
             usb::ReadReport::Malformed(_) => {}
-            usb::ReadReport::Error(message) => bail!("USB read failed: {message}"),
+            usb::ReadReport::Error(message) => return Ok(DriveOutcome::Failed(message)),
         }
     }
 
@@ -456,5 +486,97 @@ fn hex_into(output: &mut String, bytes: &[u8]) {
             output.push(' ');
         }
         let _ = write!(output, "{byte:02x}");
+    }
+}
+
+#[cfg(all(test, any(target_os = "linux", windows)))]
+mod tests {
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+
+    use super::*;
+    use crate::config::Config;
+
+    const LIVE: [u8; protocol::REPORT_LEN] = [0x01, 0x00, 0x00, 0x15, 0x56, 0xb0, 0xa1, 0, 0, 0, 0, 0, 0];
+
+    /// Replays scripted reads, then reports `Disconnected` so `drive` ends
+    /// without touching the global stop flag.
+    struct FakeSource(RefCell<VecDeque<usb::ReadReport>>);
+
+    impl FakeSource {
+        fn new(reads: impl IntoIterator<Item = usb::ReadReport>) -> Self {
+            Self(RefCell::new(reads.into_iter().collect()))
+        }
+    }
+
+    impl ReportSource for FakeSource {
+        fn read_report(&self, _buffer: &mut [u8], _timeout: Duration) -> usb::ReadReport {
+            self.0.borrow_mut().pop_front().unwrap_or(usb::ReadReport::Disconnected)
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeSink {
+        updates: Vec<(StickOutput, bool, bool)>,
+        fail: bool,
+    }
+
+    impl InputSink for FakeSink {
+        fn update(&mut self, stick: StickOutput, a: bool, l3: bool) -> Result<()> {
+            if self.fail {
+                bail!("sink failed");
+            }
+            self.updates.push((stick, a, l3));
+            Ok(())
+        }
+    }
+
+    fn report() -> usb::ReadReport {
+        usb::ReadReport::Report(protocol::decode_report(&LIVE).expect("live fixture should decode"))
+    }
+
+    fn mapper() -> StickMapper {
+        StickMapper::new(Config::default().stick.settings())
+    }
+
+    #[test]
+    fn skips_non_reports_and_stops_on_disconnect() {
+        let malformed = usb::ReadReport::Malformed(protocol::decode_report(&[]).expect_err("empty is malformed"));
+        let source = FakeSource::new([
+            report(),
+            malformed,
+            usb::ReadReport::Timeout,
+            usb::ReadReport::Interrupted,
+            report(),
+            usb::ReadReport::Disconnected,
+        ]);
+        let mut sink = FakeSink::default();
+
+        let outcome = drive(&source, &mapper(), &mut sink).expect("drive should not fail");
+
+        assert_eq!(outcome, DriveOutcome::Disconnected);
+        assert_eq!(sink.updates.len(), 2);
+    }
+
+    #[test]
+    fn read_error_ends_with_failed_for_reconnect() {
+        let source = FakeSource::new([report(), usb::ReadReport::Error("io".to_owned())]);
+        let mut sink = FakeSink::default();
+
+        let outcome = drive(&source, &mapper(), &mut sink).expect("a read error is not fatal");
+
+        assert_eq!(outcome, DriveOutcome::Failed("io".to_owned()));
+        assert_eq!(sink.updates.len(), 1);
+    }
+
+    #[test]
+    fn output_error_is_fatal() {
+        let source = FakeSource::new([report()]);
+        let mut sink = FakeSink {
+            fail: true,
+            ..FakeSink::default()
+        };
+
+        assert!(drive(&source, &mapper(), &mut sink).is_err());
     }
 }

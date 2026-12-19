@@ -44,6 +44,7 @@ impl VirtualOutput {
             target,
             pad: XGamepad::default(),
             output: GamepadOutput::new(has_l3),
+            ready: false,
         }))
     }
 
@@ -100,6 +101,8 @@ pub struct VirtualGamepad {
     target: Xbox360Wired<Client>,
     pad: XGamepad,
     output: GamepadOutput,
+    /// Set after the first accepted report; retries stop from then on.
+    ready: bool,
 }
 
 impl VirtualGamepad {
@@ -107,12 +110,19 @@ impl VirtualGamepad {
         for event in frame.iter() {
             apply_event(&mut self.pad, event);
         }
+        if self.ready {
+            // Steady state is clean, so a failure here means the bus is gone.
+            return Ok(self.target.update(&self.pad)?);
+        }
         // A freshly plugged pad rejects its first reports (win error 259) for a
         // few milliseconds even after `wait_ready`; steady state is clean.
         let mut attempts = 0;
         loop {
             match self.target.update(&self.pad) {
-                Ok(()) => return Ok(()),
+                Ok(()) => {
+                    self.ready = true;
+                    return Ok(());
+                }
                 Err(error) if attempts == 40 => return Err(error.into()),
                 Err(_) => {
                     attempts += 1;

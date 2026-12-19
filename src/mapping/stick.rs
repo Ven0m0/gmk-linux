@@ -154,16 +154,9 @@ impl StickMapper {
         }
     }
 
-    pub const fn settings(&self) -> StickSettings {
-        self.settings
-    }
-
     /// Applies normalization, inversion, rotation, and Snap-76 without a
     /// deadzone or response curve.
-    ///
-    /// Axis-specific bindings use this so they can apply the original
-    /// per-axis deadzone instead of the radial one.
-    pub fn map_rotated(&self, x: i16, y: i16) -> StickOutput {
+    fn map_rotated(&self, x: i16, y: i16) -> StickOutput {
         let mut x = normalize_axis(x);
         let mut y = normalize_axis(y);
 
@@ -189,7 +182,7 @@ impl StickMapper {
     }
 
     /// Applies the configured response curve to one normalized axis.
-    pub fn apply_response(&self, value: f32) -> f32 {
+    fn apply_response(&self, value: f32) -> f32 {
         apply_response(value, self.settings.response)
     }
 

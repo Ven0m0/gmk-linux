@@ -13,7 +13,6 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::bindings::{BindingConfig, BindingSource, BindingTarget, ButtonInput, GamepadButton, JoystickInput};
 use crate::keys::Key;
 use crate::mapping::keyboard::KeyboardKeys;
 use crate::mapping::stick::{ResponseCurve, StickSettings};
@@ -48,10 +47,6 @@ pub struct Config {
     pub stick: StickConfig,
     #[serde(default)]
     pub keyboard: KeyboardConfig,
-    /// Optional explicit bindings. An empty list selects the built-in mapping
-    /// for the configured output mode.
-    #[serde(default)]
-    pub bindings: Vec<BindingConfig>,
 }
 
 impl Default for Config {
@@ -62,7 +57,6 @@ impl Default for Config {
             output: OutputConfig::default(),
             stick: StickConfig::default(),
             keyboard: KeyboardConfig::default(),
-            bindings: Vec::new(),
         }
     }
 }
@@ -147,8 +141,6 @@ impl Config {
             )));
         }
 
-        crate::bindings::validate(&self.bindings).map_err(ConfigError::Invalid)?;
-
         Ok(())
     }
 
@@ -176,114 +168,6 @@ impl Config {
             OutputMode::Both => self.output.keyboard_name.as_deref().unwrap_or("GMK Virtual Keyboard"),
             OutputMode::Gamepad => "GMK Virtual Keyboard",
         }
-    }
-
-    /// Returns explicit bindings, or the built-in mapping for the output mode.
-    ///
-    /// The L3 input and output are omitted when the attached model does not
-    /// have a stick click.
-    pub fn bindings(&self, has_l3: bool) -> Vec<BindingConfig> {
-        if !self.bindings.is_empty() {
-            return self.bindings.clone();
-        }
-
-        let mut bindings = Vec::new();
-        if matches!(self.output.mode, OutputMode::Gamepad | OutputMode::Both) {
-            self.push_gamepad_defaults(&mut bindings, has_l3);
-        }
-        if matches!(self.output.mode, OutputMode::Keyboard | OutputMode::Both) {
-            self.push_keyboard_defaults(&mut bindings, has_l3);
-        }
-        bindings
-    }
-
-    fn default_joystick_source(&self) -> BindingSource {
-        let settings = self.stick.settings();
-        BindingSource::Joystick {
-            joystick: JoystickInput::Left,
-            axis: None,
-            rotation_deg: settings.rotation_deg,
-            deadzone: settings.deadzone,
-            response: settings.response,
-            snap76: settings.snap76,
-            snap76_intensity: settings.snap76_intensity,
-            invert_x: settings.invert_x,
-            invert_y: settings.invert_y,
-        }
-    }
-
-    fn push_gamepad_defaults(&self, bindings: &mut Vec<BindingConfig>, has_l3: bool) {
-        bindings.push(BindingConfig {
-            source: self.default_joystick_source(),
-            target: BindingTarget::Joystick {
-                joystick: JoystickInput::Left,
-            },
-        });
-        bindings.push(BindingConfig {
-            source: BindingSource::Button { button: ButtonInput::A },
-            target: BindingTarget::Button {
-                button: GamepadButton::A,
-            },
-        });
-        if has_l3 {
-            bindings.push(BindingConfig {
-                source: BindingSource::Button {
-                    button: ButtonInput::LeftThumb,
-                },
-                target: BindingTarget::Button {
-                    button: GamepadButton::LeftThumb,
-                },
-            });
-        }
-    }
-
-    fn push_keyboard_defaults(&self, bindings: &mut Vec<BindingConfig>, has_l3: bool) {
-        bindings.push(BindingConfig {
-            source: self.default_joystick_source(),
-            target: BindingTarget::Directions {
-                left: self.keyboard.left,
-                up: self.keyboard.up,
-                right: self.keyboard.right,
-                down: self.keyboard.down,
-            },
-        });
-        bindings.push(BindingConfig {
-            source: BindingSource::Button { button: ButtonInput::A },
-            target: BindingTarget::Keyboard {
-                keys: vec![self.keyboard.button_a],
-            },
-        });
-        if has_l3 {
-            bindings.push(BindingConfig {
-                source: BindingSource::Button {
-                    button: ButtonInput::LeftThumb,
-                },
-                target: BindingTarget::Keyboard {
-                    keys: vec![self.keyboard.button_l3],
-                },
-            });
-        }
-    }
-
-    /// Rejects explicit targets the attached model cannot produce.
-    pub fn validate_for_device(&self, has_l3: bool) -> Result<(), ConfigError> {
-        if has_l3 {
-            return Ok(());
-        }
-
-        for (index, binding) in self.bindings.iter().enumerate() {
-            if matches!(
-                binding.target,
-                BindingTarget::Button {
-                    button: GamepadButton::LeftThumb
-                }
-            ) {
-                return Err(ConfigError::Invalid(format!(
-                    "bindings[{index}] targets left_thumb, but this model has no L3 stick click"
-                )));
-            }
-        }
-        Ok(())
     }
 
     /// The configured selector, if a product ID was set.
@@ -638,6 +522,13 @@ button_l3 = "KEY_LEFTSHIFT"
             Config::from_toml("version = 1\n[stick]\nmystery = true\n"),
             Err(ConfigError::Parse { .. })
         ));
+    }
+
+    #[test]
+    fn rejects_removed_bindings_table() {
+        let error =
+            Config::from_toml("version = 1\n[[bindings]]\nsource = \"a\"\n").expect_err("bindings were removed");
+        assert!(error.to_string().contains("unknown field"), "{error}");
     }
 
     #[test]
