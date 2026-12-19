@@ -1,0 +1,26 @@
+[build]
+rustflags = ["-Ctarget-cpu=x86-64-v3"]
+
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-Ctarget-cpu=x86-64-v3"]
+
+[target.aarch64-unknown-linux-gnu]
+linker = "aarch64-linux-gnu-gcc"
+
+[target.x86_64-pc-windows-gnu]
+linker = "x86_64-w64-mingw32-clang.exe"
+
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-Ctarget-cpu=x86-64-v3"]
+
+[alias]
+# Build the release binary with all warnings promoted to errors (mirrors CI)
+build-ci     = "build --release --locked"
+clippy-ci    = "clippy --all-targets --locked --all-features --fix --workspace --allow-no-vcs -- -D warnings"
+fmt-ci       = "fmt --all -- --check"
+test-ci      = "test --locked"
+fix-ci       = "fix --workspace --allow-no-vcs"
+build-lto = [
+    "build", "--release", "--locked", "--config",
+    "target.'cfg(all())'.rustflags = ['-Clto=fat', '-Cembed-bitcode=yes', '-Zdylib-lto']",
+]
