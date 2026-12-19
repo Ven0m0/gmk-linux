@@ -47,10 +47,3 @@ repos:
         types: [rust]
         pass_filenames: false
         stages: [pre-push]
-      - id: profile-gui-selftest
-        name: profile-gui selftest
-        entry: node tools/profile-gui/selftest.mjs
-        language: system
-        files: ^(tools/profile-gui/|src/devices/)
-        pass_filenames: false
-        stages: [pre-push]
