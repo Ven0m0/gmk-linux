@@ -44,12 +44,13 @@ unverified.
 | Windows 11: ViGEm Xbox 360 pad (`cargo test --test windows_gamepad -- --ignored`) | Passed with synthetic input read back through XInput: X -32767, Y up = +32767, A, neutral reset, unplug on drop |
 | Windows 11 + `0483:5750`: `probe --dump` with the physical stick | Passed: 13646 reports in 15 s, X/Y 16-bit words span 0..~63000, button byte 2 bit `0x10` set while A is held |
 | Windows 11 + `0483:5750`: `run` gamepad | Passed through XInput with the physical stick: LX -32718..32462, LY -32709..32718, up = positive Y (held up read LY 32394), A = `XINPUT_GAMEPAD_A`, one pad slot, slot gone after Ctrl-C |
+| Windows 11 + `0483:5750`: replug/reconnect (2026-12-19, full-LTO release build from the logon task) | Passed through XInput: LX/LY reach -32767..32767, pad slot gone on unplug and back 5.2 s later (including the time unplugged), A works after replug (9 presses), one driver process |
 | Windows 11: `run` keyboard | Starts and sends key output; not verified with the physical stick |
 | Windows 11: HidHide | Passed: with the raw stick hidden and `gmk-linux.exe` whitelisted, `probe --dump` still reads it (libusb) and a non-whitelisted process sees only the virtual Xbox 360 pad (`winmm` lists 045E:028E only). Not yet confirmed in a game |
 | Raw device hidden from games (phantom right stick) | Passed on the installed system: raw `event`/`js` nodes root-only without `ID_INPUT_JOYSTICK`; service autostarts on plug-in. Not yet confirmed in a game |
 
 The remaining unverified items are the 0483:5751/L3 model, other button usages,
-and replug recovery. The tested unit is a 0483:5750.
+and replug recovery on native Linux. The tested unit is a 0483:5750.
 
 ## Target
 
