@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.1](https://github.com/Ven0m0/gmk-linux/compare/gmk-linux-v0.3.0...gmk-linux-v0.3.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **build:** keep x86-64-v3 rustflags off aarch64 and drop inherits from build-override ([096cb42](https://github.com/Ven0m0/gmk-linux/commit/096cb42d76db34fb7edaaae8e8ca6a7df0994ba4))
+* **usb:** reconnect after USB read errors instead of exiting ([096cb42](https://github.com/Ven0m0/gmk-linux/commit/096cb42d76db34fb7edaaae8e8ca6a7df0994ba4))
+
 ## [0.3.0](https://github.com/Ven0m0/gmk-linux/compare/gmk-linux-v0.2.0...gmk-linux-v0.3.0) (2026-12-15)
 
 
