@@ -4,7 +4,10 @@ version = "0.3.0"
 edition = "2024"
 rust-version = "1.100.1"
 license = "MIT"
-description = "Userspace Linux driver for GMK game controllers"
+description = "Userspace tool for GMK game controllers"
+readme = "README.md"
+repository = "https://github.com/Ven0m0/gmk-linux"
+categories = ["hardware-support", "games"]
 
 [dependencies]
 anyhow = "1"
@@ -32,3 +35,25 @@ windows-sys = { version = "0.101", features = ["Win32_UI_Input_KeyboardAndMouse"
 [profile.release]
 lto = "fat"
 codegen-units = 1
+strip = true
+opt-level = 3
+debug = 0
+overflow-checks = false
+panic = "abort"
+
+[profile.dev]
+debug = 0
+split-debuginfo = "packed"
+opt-level = 0
+codegen-units = 256
+incremental = true
+
+[profile.release.build-override]
+inherits = "release"
+opt-level = 0
+codegen-units = 256
+incremental = true
+debug = 0
+
+[lints.clippy]
+collapsible_if = "allow"
