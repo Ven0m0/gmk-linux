@@ -424,10 +424,17 @@ impl InputSink for VirtualOutput {
 #[cfg(any(target_os = "linux", windows))]
 fn drive(device: &impl ReportSource, mapper: &StickMapper, output: &mut impl InputSink) -> Result<DriveOutcome> {
     let mut buffer = [0u8; usb::MAX_REPORT_BUFFER];
+    let mut last: Option<(i16, i16, bool, bool)> = None;
 
     while !STOP.load(Ordering::Relaxed) {
         match device.read_report(&mut buffer, usb::DEFAULT_READ_TIMEOUT) {
             usb::ReadReport::Report(report) => {
+                // Identical samples would only rebuild an empty frame.
+                let sample = (report.x, report.y, report.buttons.a(), report.buttons.l3());
+                if last == Some(sample) {
+                    continue;
+                }
+                last = Some(sample);
                 let mapped = mapper.map(report.x, report.y);
                 output
                     .update(mapped, report.buttons.a(), report.buttons.l3())
@@ -535,8 +542,26 @@ mod tests {
         usb::ReadReport::Report(protocol::decode_report(&LIVE).expect("live fixture should decode"))
     }
 
+    fn moved_report() -> usb::ReadReport {
+        let usb::ReadReport::Report(mut moved) = report() else {
+            unreachable!("report() always returns a Report")
+        };
+        moved.x = moved.x.wrapping_add(1000);
+        usb::ReadReport::Report(moved)
+    }
+
     fn mapper() -> StickMapper {
         StickMapper::new(Config::default().stick.settings())
+    }
+
+    #[test]
+    fn identical_reports_update_once() {
+        let source = FakeSource::new([report(), report(), moved_report()]);
+        let mut sink = FakeSink::default();
+
+        drive(&source, &mapper(), &mut sink).expect("drive should not fail");
+
+        assert_eq!(sink.updates.len(), 2);
     }
 
     #[test]
@@ -547,7 +572,7 @@ mod tests {
             malformed,
             usb::ReadReport::Timeout,
             usb::ReadReport::Interrupted,
-            report(),
+            moved_report(),
             usb::ReadReport::Disconnected,
         ]);
         let mut sink = FakeSink::default();
