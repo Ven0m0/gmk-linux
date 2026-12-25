@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.2](https://github.com/Ven0m0/gmk-linux/compare/gmk-linux-v0.3.1...gmk-linux-v0.3.2) (2026-12-25)
+
+
+### Performance Improvements
+
+* **cli:** skip mapping and output for repeated identical reports ([8ce40d4](https://github.com/Ven0m0/gmk-linux/commit/8ce40d4d85ea742cde895f58fcac239ee2073c97))
+
 ## [0.3.1](https://github.com/Ven0m0/gmk-linux/compare/gmk-linux-v0.3.0...gmk-linux-v0.3.1) (2026-12-19)
 
 
